@@ -36,6 +36,7 @@ import {
   rentalContractEndReached,
   rentalIsFullyPaid,
 } from "@/lib/rental-lifecycle";
+import { canRenewRental, renewalAddHref } from "@/lib/rental-renewal";
 import { format } from "date-fns";
 import { ArrowLeft } from "lucide-react";
 import { useTenantPreferences } from "@/components/tenant/TenantPreferencesProvider";
@@ -95,6 +96,7 @@ export default function RentalDetailPage() {
   const fullyPaid = rental ? rentalIsFullyPaid(rental) : false;
   const canExtend = rental ? canExtendRentalAgreement(rental) : false;
   const canCompleteEarly = rental ? canCompleteContractEarly(rental) : false;
+  const canRenew = rental ? canRenewRental(rental) : false;
 
   async function completeContractEarly() {
     if (
@@ -532,6 +534,20 @@ export default function RentalDetailPage() {
               </p>
               <Button className="mt-3" variant="outline" onClick={completeContractEarly} disabled={actioning}>
                 Complete contract early (bike returned)
+              </Button>
+            </div>
+          )}
+
+          {canRenew && (
+            <div className="rounded-lg border border-primary/30 bg-primary/5 p-4">
+              <p className="text-sm font-semibold text-foreground">Renew with same customer</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Start a new rental agreement for {rental.customer_name} on {rental.bike_name}. Customer details, bike,
+                and weekly rate are copied; dates default to the same length as this contract, starting after{" "}
+                {rental.end_date}.
+              </p>
+              <Button className="mt-3" asChild>
+                <Link href={renewalAddHref(rental.id)}>Renew rental</Link>
               </Button>
             </div>
           )}

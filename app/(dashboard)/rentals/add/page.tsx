@@ -21,7 +21,8 @@ import {
 import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import { calculateWeeks, calculateTotalAmount, getDefaultRentCollectionDate, formatCurrency } from "@/lib/calculations";
-import type { Bike } from "@/lib/types";
+import type { Bike, Rental } from "@/lib/types";
+import { buildRenewalPrefill, canRenewRental } from "@/lib/rental-renewal";
 import { format } from "date-fns";
 import { useTenantPreferences } from "@/components/tenant/TenantPreferencesProvider";
 import { userFacingThrownError } from "@/lib/user-facing-error";
@@ -47,10 +48,13 @@ function AddRentalForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const preselectedBikeId = searchParams.get("bike_id");
+  const renewFromId = searchParams.get("renew_from");
   const { defaultWeeklyRate, loading: prefsLoading, currencySymbol } = useTenantPreferences();
   const sym = currencySymbol || "£";
   const [bikes, setBikes] = useState<Bike[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [renewSource, setRenewSource] = useState<Rental | null>(null);
+  const [renewDepositHeld, setRenewDepositHeld] = useState(false);
 
   const {
     register,
@@ -88,7 +92,7 @@ function AddRentalForm() {
       .then((r) => r.json())
       .then((data: Bike[]) => {
         setBikes(data.filter((b) => b.status === "available"));
-        if (preselectedBikeId) {
+        if (preselectedBikeId && !renewFromId) {
           const b = data.find((x) => x.id === preselectedBikeId);
           if (b) {
             setValue("bike_id", b.id);
@@ -97,9 +101,59 @@ function AddRentalForm() {
         }
       })
       .catch(() => {});
-  }, [preselectedBikeId, setValue]);
+  }, [preselectedBikeId, renewFromId, setValue]);
 
   useEffect(() => {
+    if (!renewFromId) return;
+    let cancelled = false;
+    Promise.all([
+      fetch(`/api/rentals/${renewFromId}`).then(async (r) => {
+        if (!r.ok) throw new Error("not found");
+        return r.json() as Promise<Rental>;
+      }),
+      fetch("/api/bikes").then((r) => r.json()) as Promise<Bike[]>,
+    ])
+      .then(([rental, allBikes]) => {
+        if (cancelled) return;
+        if (!canRenewRental(rental)) {
+          toast.error("This rental is still active — complete or extend it before starting a renewal");
+          router.push(`/rentals/${renewFromId}`);
+          return;
+        }
+        setRenewSource(rental);
+        const prefill = buildRenewalPrefill(rental);
+        setRenewDepositHeld(prefill.deposit_still_held);
+        setValue("bike_id", prefill.bike_id);
+        setValue("customer_name", prefill.customer_name);
+        setValue("customer_phone", prefill.customer_phone);
+        setValue("customer_email", prefill.customer_email);
+        setValue("weekly_rate", prefill.weekly_rate);
+        setValue("start_date", prefill.start_date);
+        setValue("end_date", prefill.end_date);
+        setValue("rent_collection_date", prefill.rent_collection_date);
+        setValue("deposit_amount", prefill.deposit_amount);
+        setValue("notes", prefill.notes);
+        setValue("payment_status", "pending");
+        setValue("initial_rent_collected", "");
+
+        const available = allBikes.filter((b) => b.status === "available");
+        const renewBike = allBikes.find((b) => b.id === rental.bike_id);
+        if (renewBike && !available.some((b) => b.id === renewBike.id)) {
+          setBikes([...available, renewBike]);
+        } else {
+          setBikes(available);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) toast.error("Could not load rental to renew");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [renewFromId, router, setValue]);
+
+  useEffect(() => {
+    if (renewFromId) return;
     if (bikeId && !weeklyRate && !prefsLoading) {
       const b = bikes.find((x) => x.id === bikeId);
       const fromBike = b?.weekly_rate?.trim();
@@ -109,10 +163,9 @@ function AddRentalForm() {
   }, [bikeId, bikes, weeklyRate, setValue, defaultWeeklyRate, prefsLoading]);
 
   useEffect(() => {
-    if (startDate) {
-      setValue("rent_collection_date", getDefaultRentCollectionDate(startDate));
-    }
-  }, [startDate, setValue]);
+    if (renewFromId || !startDate) return;
+    setValue("rent_collection_date", getDefaultRentCollectionDate(startDate));
+  }, [startDate, setValue, renewFromId]);
 
   async function onSubmit(data: FormData) {
     setSubmitting(true);
@@ -143,7 +196,7 @@ function AddRentalForm() {
         throw new Error(err.error || "Failed to create rental");
       }
       const rental = await res.json();
-      toast.success("Rental created");
+      toast.success(renewFromId ? "Renewal rental created" : "Rental created");
       router.push(`/rentals/${rental.id}`);
       router.refresh();
     } catch (e) {
@@ -161,16 +214,33 @@ function AddRentalForm() {
       </BackNavButton>
       <Card className="max-w-2xl">
         <CardHeader>
-          <CardTitle>New rental</CardTitle>
-          <CardDescription>Create a new rental. Only available bikes are listed.</CardDescription>
+          <CardTitle>{renewFromId ? "Renew rental" : "New rental"}</CardTitle>
+          <CardDescription>
+            {renewFromId && renewSource ? (
+              <>
+                New agreement for <span className="font-medium text-foreground">{renewSource.customer_name}</span> on{" "}
+                <span className="font-medium text-foreground">{renewSource.bike_name}</span> — same customer and bike as
+                rental {renewSource.id}. Adjust dates or rate if needed.
+              </>
+            ) : (
+              "Create a new rental. Only available bikes are listed."
+            )}
+          </CardDescription>
         </CardHeader>
         <CardContent>
+          {renewDepositHeld ? (
+            <p className="mb-4 rounded-lg border border-dashed bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+              The previous rental still has a security deposit on record (not marked refunded). Deposit for this renewal
+              is set to 0 — only add one if you need to collect again.
+            </p>
+          ) : null}
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <div className="space-y-2">
               <Label>Bike *</Label>
               <Select
                 value={bikeId || undefined}
                 onValueChange={(v) => setValue("bike_id", v ?? "")}
+                disabled={!!renewFromId}
               >
                 <SelectTrigger className="w-full min-w-[200px]">
                   <SelectValue placeholder="Select bike" />
@@ -309,11 +379,17 @@ function AddRentalForm() {
             </div>
             <div className="flex gap-2">
               <Button type="submit" disabled={submitting}>
-                {submitting ? "Creating…" : "Create rental"}
+                {submitting ? "Creating…" : renewFromId ? "Create renewal" : "Create rental"}
               </Button>
-              <Button type="button" variant="outline" asChild>
-                <Link href="/rentals">Cancel</Link>
-              </Button>
+              {renewFromId ? (
+                <Button type="button" variant="outline" asChild>
+                  <Link href={`/rentals/${renewFromId}`}>Cancel</Link>
+                </Button>
+              ) : (
+                <Button type="button" variant="outline" asChild>
+                  <Link href="/rentals">Cancel</Link>
+                </Button>
+              )}
             </div>
           </form>
         </CardContent>
