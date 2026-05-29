@@ -10,6 +10,15 @@ import {
 } from "@/lib/calculations";
 import { resolveCollectedOn } from "@/lib/resolve-collected-on";
 import { requireTenantApi } from "@/lib/api-session";
+import {
+  applyContractEndDateChange,
+  canAutoCompleteRental,
+  canCompleteContractEarly,
+  canExtendRentalAgreement,
+  extendedEndDateFromWeeks,
+  rentalContractEndReached,
+  statusAfterExtend,
+} from "@/lib/rental-lifecycle";
 
 export async function GET(
   _request: NextRequest,
@@ -46,6 +55,38 @@ export async function PATCH(
 
     if (body.start_date != null) updates.start_date = body.start_date;
     if (body.end_date != null) updates.end_date = body.end_date;
+
+    if (body.extend_weeks != null || body.new_end_date != null) {
+      if (!canExtendRentalAgreement(rental)) {
+        return NextResponse.json({ error: "This rental cannot be extended" }, { status: 400 });
+      }
+      let newEnd = "";
+      if (body.extend_weeks != null) {
+        const extra = Number(body.extend_weeks);
+        if (!Number.isFinite(extra) || extra < 1 || extra > 104 || !Number.isInteger(extra)) {
+          return NextResponse.json({ error: "extend_weeks must be a whole number from 1 to 104" }, { status: 400 });
+        }
+        newEnd = extendedEndDateFromWeeks(updates.end_date, extra);
+      } else {
+        newEnd = String(body.new_end_date).trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(newEnd)) {
+          return NextResponse.json({ error: "new_end_date must be YYYY-MM-DD" }, { status: 400 });
+        }
+        if (newEnd <= updates.end_date) {
+          return NextResponse.json(
+            { error: "New end date must be after the current contract end date" },
+            { status: 400 }
+          );
+        }
+      }
+      const extended = applyContractEndDateChange(updates, newEnd);
+      updates.end_date = extended.end_date;
+      updates.weeks = extended.weeks;
+      updates.total_amount = extended.total_amount;
+      const reopened = statusAfterExtend(rental.status as import("@/lib/types").RentalStatus, newEnd);
+      if (reopened) updates.status = reopened;
+    }
+
     if (body.weekly_rate != null) updates.weekly_rate = String(body.weekly_rate);
     if (body.customer_name != null) updates.customer_name = body.customer_name;
     if (body.customer_phone != null) updates.customer_phone = body.customer_phone;
@@ -220,12 +261,28 @@ export async function PATCH(
       }
     }
 
-    if (body.status === "completed") {
+    const wantsEarlyComplete =
+      body.status === "completed" || body.complete_contract_early === true;
+
+    if (wantsEarlyComplete) {
+      if (!canCompleteContractEarly(rental)) {
+        return NextResponse.json({ error: "This rental cannot be completed" }, { status: 400 });
+      }
       updates.status = "completed";
       const bike = await db.getBikeById(auth.tenantId, rental.bike_id);
       if (bike) await db.updateBike(auth.tenantId, rental.bike_id, { status: "available" });
+      await db.deleteNotificationsByRentalId(auth.tenantId, id);
+    } else if (canAutoCompleteRental(updates)) {
+      updates.status = "completed";
+      const bike = await db.getBikeById(auth.tenantId, rental.bike_id);
+      if (bike && bike.status === "rented") {
+        await db.updateBike(auth.tenantId, rental.bike_id, { status: "available" });
+      }
+      await db.deleteNotificationsByRentalId(auth.tenantId, id);
     } else if (isFullyPaid) {
       updates.status = "inactive";
+    } else if (updates.status === "inactive") {
+      updates.status = "active";
     } else if (body.status != null) {
       updates.status = body.status;
     }

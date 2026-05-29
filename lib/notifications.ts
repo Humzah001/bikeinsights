@@ -2,12 +2,14 @@ import { addDays, isBefore, parseISO, format } from "date-fns";
 import * as db from "@/lib/db";
 import type { Notification } from "@/lib/types";
 import { getWeeksWithPendingRent, getRentDueDateForWeek } from "@/lib/calculations";
+import { ensureAutoCompletedRentals } from "@/lib/rental-lifecycle";
 import { v4 as uuidv4 } from "uuid";
 
 const NOTIFICATION_DAYS_DUE_SOON = 2;
 const PAYMENT_PENDING_DAYS = 3;
 
 export async function ensureOverdueRentalsUpdated(tenantId: string): Promise<void> {
+  await ensureAutoCompletedRentals(tenantId);
   const rentals = await db.getRentals(tenantId);
   const today = new Date();
   today.setHours(0, 0, 0, 0);

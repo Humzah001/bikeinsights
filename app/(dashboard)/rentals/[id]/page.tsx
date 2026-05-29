@@ -7,6 +7,13 @@ import { BackNavButton } from "@/components/navigation/BackNavButton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { RentalStatusBadge, PaymentStatusBadge } from "@/components/rentals/PaymentStatusBadge";
 import { toast } from "sonner";
 import type { Rental, RentalStatus } from "@/lib/types";
@@ -21,6 +28,14 @@ import {
   canRecordWeeklyRentPayment,
   formatCurrency,
 } from "@/lib/calculations";
+import {
+  applyContractEndDateChange,
+  canCompleteContractEarly,
+  canExtendRentalAgreement,
+  extendedEndDateFromWeeks,
+  rentalContractEndReached,
+  rentalIsFullyPaid,
+} from "@/lib/rental-lifecycle";
 import { format } from "date-fns";
 import { ArrowLeft } from "lucide-react";
 import { useTenantPreferences } from "@/components/tenant/TenantPreferencesProvider";
@@ -36,6 +51,7 @@ export default function RentalDetailPage() {
   const [loading, setLoading] = useState(true);
   const [actioning, setActioning] = useState(false);
   const [manualAmount, setManualAmount] = useState("");
+  const [extendWeeks, setExtendWeeks] = useState("2");
 
   useEffect(() => {
     fetch(`/api/rentals/${id}`)
@@ -61,23 +77,92 @@ export default function RentalDetailPage() {
     return canRecordWeeklyRentPayment(rentSchedule, new Date());
   }, [rentSchedule]);
 
-  async function markCompleted() {
+  const extendPreview = useMemo(() => {
+    if (!rental) return null;
+    const weeks = Number(extendWeeks);
+    if (!Number.isFinite(weeks) || weeks < 1) return null;
+    const newEnd = extendedEndDateFromWeeks(rental.end_date, weeks);
+    const patch = applyContractEndDateChange(rental, newEnd);
+    return {
+      newEnd,
+      weeks: patch.weeks,
+      total: Number(patch.total_amount),
+      extraDue: Math.max(0, Number(patch.total_amount) - Number(rental.amount_paid || 0)),
+    };
+  }, [rental, extendWeeks]);
+
+  const contractEndReached = rental ? rentalContractEndReached(rental) : false;
+  const fullyPaid = rental ? rentalIsFullyPaid(rental) : false;
+  const canExtend = rental ? canExtendRentalAgreement(rental) : false;
+  const canCompleteEarly = rental ? canCompleteContractEarly(rental) : false;
+
+  async function completeContractEarly() {
+    if (
+      !confirm(
+        "End this contract early? The bike will be marked available. Any unpaid rent stays on the record until you collect or adjust it."
+      )
+    ) {
+      return;
+    }
     setActioning(true);
     try {
       const res = await fetch(`/api/rentals/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "completed" }),
+        body: JSON.stringify({ complete_contract_early: true }),
       });
-      if (!res.ok) throw new Error("Failed");
-      toast.success("Rental marked completed");
-      setRental((r) => (r ? { ...r, status: "completed" } : null));
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error((data as { error?: string }).error || "Failed");
+      }
+      const updated = await res.json();
+      toast.success("Contract completed early — bike marked available");
+      setRental(updated);
       router.refresh();
-    } catch {
-      toast.error("Failed to update");
+    } catch (e) {
+      toast.error(userFacingThrownError(e, "Could not complete contract"));
     } finally {
       setActioning(false);
     }
+  }
+
+  async function extendAgreement() {
+    const weeks = Number(extendWeeks);
+    if (!Number.isFinite(weeks) || weeks < 1 || !Number.isInteger(weeks)) {
+      toast.error("Choose a valid number of weeks to add");
+      return;
+    }
+    setActioning(true);
+    try {
+      const res = await fetch(`/api/rentals/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ extend_weeks: weeks }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error((data as { error?: string }).error || "Failed");
+      }
+      const updated = await res.json();
+      toast.success(`Agreement extended by ${weeks} week${weeks === 1 ? "" : "s"}`);
+      setRental(updated);
+      router.refresh();
+    } catch (e) {
+      toast.error(userFacingThrownError(e, "Could not extend agreement"));
+    } finally {
+      setActioning(false);
+    }
+  }
+
+  function paymentSuccessMessage(updated: Rental): string {
+    if (updated.status === "completed") {
+      return "Full payment recorded — contract ended and bike marked available";
+    }
+    if (updated.payment_status === "paid") {
+      return "Full payment recorded — rental deactivated (no rent-due alerts)";
+    }
+    const weeksPaid = getWeeksPaid(Number(updated.amount_paid), Number(updated.weekly_rate));
+    return `Week ${weeksPaid} payment recorded (${formatCurrency(Number(updated.weekly_rate), sym)})`;
   }
 
   async function markPaid() {
@@ -96,7 +181,7 @@ export default function RentalDetailPage() {
         throw new Error((data as { error?: string }).error || "Failed");
       }
       const updated = await res.json();
-      toast.success("Marked fully paid — rental deactivated (no rent-due alerts)");
+      toast.success(paymentSuccessMessage(updated));
       setRental(updated);
       router.refresh();
     } catch (e) {
@@ -123,13 +208,7 @@ export default function RentalDetailPage() {
       }
       const updated = await res.json();
       setRental(updated);
-      const weeksPaid = getWeeksPaid(Number(updated.amount_paid), Number(updated.weekly_rate));
-      const totalWeeks = Number(updated.weeks);
-      if (weeksPaid >= totalWeeks) {
-        toast.success("Full payment recorded — rental deactivated (no rent-due alerts)");
-      } else {
-        toast.success(`Week ${weeksPaid} payment recorded (${formatCurrency(Number(updated.weekly_rate), sym)})`);
-      }
+      toast.success(paymentSuccessMessage(updated));
       router.refresh();
     } catch (e) {
       toast.error(userFacingThrownError(e, "Could not record payment"));
@@ -186,7 +265,7 @@ export default function RentalDetailPage() {
       setRental(updated);
       setManualAmount("");
       if (updated.payment_status === "paid") {
-        toast.success("Recorded — fully paid; rental deactivated (no rent-due alerts)");
+        toast.success(paymentSuccessMessage(updated));
       } else {
         toast.success(`Recorded ${formatCurrency(n, sym)}`);
       }
@@ -343,7 +422,15 @@ export default function RentalDetailPage() {
             )}
             {rental.status === "inactive" && rental.payment_status === "paid" && (
               <p className="mt-2 text-sm text-muted-foreground">
-                Fully paid — this rental no longer appears in rent-due alerts or pending rent lists.
+                Fully paid — no rent-due alerts.
+                {contractEndReached
+                  ? " Contract end date has passed; this rental will be marked complete automatically."
+                  : " When the contract end date passes, it will be marked complete and the bike freed automatically."}
+              </p>
+            )}
+            {fullyPaid && contractEndReached && rental.status !== "completed" && rental.status !== "inactive" && (
+              <p className="mt-2 text-sm text-green-600 dark:text-green-400">
+                Contract end reached and rent fully collected — completing automatically on next sync or when you record the final payment.
               </p>
             )}
             {rental.payment_status !== "paid" && rental.status !== "inactive" && rentSchedule && (() => {
@@ -394,6 +481,61 @@ export default function RentalDetailPage() {
               </div>
             </div>
           )}
+          {canExtend && (
+            <div className="rounded-lg border border-dashed p-4 space-y-3">
+              <div>
+                <p className="text-sm font-semibold text-foreground">Extend agreement</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Push the contract end date forward. Weeks and total rent are recalculated; any rent already collected stays as-is.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="space-y-2">
+                  <p className="text-sm font-medium text-muted-foreground">Add weeks</p>
+                  <Select value={extendWeeks} onValueChange={(v) => v && setExtendWeeks(v)}>
+                    <SelectTrigger className="w-[140px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="1">1 week</SelectItem>
+                      <SelectItem value="2">2 weeks</SelectItem>
+                      <SelectItem value="4">4 weeks</SelectItem>
+                      <SelectItem value="8">8 weeks</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button type="button" variant="secondary" onClick={extendAgreement} disabled={actioning}>
+                  Extend agreement
+                </Button>
+              </div>
+              {extendPreview ? (
+                <div className="rounded-md bg-muted/50 px-3 py-2 text-sm">
+                  <p>
+                    New end date: <span className="font-semibold">{extendPreview.newEnd}</span> ·{" "}
+                    {extendPreview.weeks} weeks · total {formatCurrency(extendPreview.total, sym)}
+                  </p>
+                  {extendPreview.extraDue > 0.001 ? (
+                    <p className="mt-1 text-amber-600 dark:text-amber-400">
+                      {formatCurrency(extendPreview.extraDue, sym)} additional rent due for the extension
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          )}
+
+          {canCompleteEarly && (
+            <div className="rounded-lg border p-4">
+              <p className="text-sm font-semibold text-foreground">End contract early</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Use when the customer returns the bike before {rental.end_date}. The bike is marked available immediately.
+              </p>
+              <Button className="mt-3" variant="outline" onClick={completeContractEarly} disabled={actioning}>
+                Complete contract early (bike returned)
+              </Button>
+            </div>
+          )}
+
           {rental.notes && (
             <div>
               <p className="text-sm text-muted-foreground">Notes</p>
@@ -402,11 +544,6 @@ export default function RentalDetailPage() {
           )}
 
           <div className="flex flex-wrap gap-2 pt-4">
-            {(rental.status === "active" || rental.status === "overdue" || rental.status === "inactive") && (
-              <Button onClick={markCompleted} disabled={actioning}>
-                Mark as completed (bike returned)
-              </Button>
-            )}
             {Number(rental.deposit_amount || 0) > 0 && rental.deposit_refunded !== "true" && (
               <Button variant="outline" onClick={markDepositRefunded} disabled={actioning}>
                 Mark deposit refunded
