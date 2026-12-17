@@ -1,6 +1,6 @@
 # My Bike Insights — Feature list
 
-A multi-tenant web app for **bike rental shops**: fleet and weekly rent tracking, repairs, expenses, analytics, and a **public QR-facing catalog** for bikes marked available.
+A multi-tenant web app for **bike rental shops** and **taxi fleet owners**: fleet and weekly rent tracking, repairs, expenses, analytics, a **public QR-facing catalog** for bikes, and a separate **taxi dashboard** with lifetime profit forecasting.
 
 ---
 
@@ -104,6 +104,40 @@ A multi-tenant web app for **bike rental shops**: fleet and weekly rent tracking
 - **Public bike detail** (`/p/fleet/[tenantId]/[bikeId]`) — hero media, description, specs, **choose package** (with battery/range callouts), gallery, sticky summary.
 - **Guest theming** — appearance for these pages uses a **separate** stored preference from the main app (`bikeinsights-public-fleet-theme`); supports scoped light/dark.
 - **Retail-style highlights** — optional high-contrast styling for battery, capacity, and range on public views.
+
+---
+
+## Taxi fleet (cars) — separate dashboard
+
+Switch between **Bikes** and **Taxis** at the top of the sidebar. Requires migration `020_taxi_fleet_and_module_access.sql`.
+
+- **Taxi dashboard** (`/cars`) — filters for period (this month … all time, custom dates), car, and make/model.
+  - Period KPIs: rent collected, running costs, operating profit + margin, capital invested.
+  - Live KPIs: cars earning / utilisation, weekly rent roll, arrears, forecast to end of life + lifetime ROI.
+  - **Needs attention**: drivers owing rent, plate/MOT/insurance expiring within 30 days, cars ageing out within a year, vacant cars.
+  - Charts: monthly rent vs costs, cost categories, profit by car, yearly forecast, **replacement plan** (cars retiring per year + replacement cost).
+- **Taxis** (`/cars/fleet`) — search, filter (status, let/vacant, fuel), sort (retires soonest, profit, ROI, arrears), CSV export.
+- **Add / edit taxi** — name, registration number, taxi plate number, make, model, colour, fuel, **registration year + month**, max licensed age (default 10 years), plate/MOT/insurance expiry, mileage, purchase date + price, usual weekly rent, optional weekly running-cost estimate, resale value. Live preview of the date the car must retire and rent still to earn.
+- **Per-car report** (`/cars/[id]`) — investment, rent collected, running costs, net position, payback date, arrears; licensed-life bar; current driver ledger (weeks charged, paid, balance, next due) and driver history; **lifetime forecast with what-if sliders**; last-12-months chart; payments and costs tabs; **Print / PDF**.
+- **Drivers & rent** (`/cars/drivers`) — balance per driver (rent charged weekly in advance from start date), one-tap SMS reminder for arrears, payment log by month/car.
+- **Costs & repairs** (`/cars/costs`) — four cost types: **Investment** (conversion, plate fee, equipment), **Repair**, **Maintenance**, **Running expense** (insurance, finance, road tax…); per-car or whole-fleet overheads; filters and CSV export.
+- **Forecast** (`/cars/forecast`) — occupancy %, rent change %, yearly cost growth sliders; year-by-year projection; occupancy sensitivity table; per-car lifetime net / ROI / payback; automatic action list (loss-making cars, never-pays-back cars, vacancies, upcoming retirements, missing cost data); **“Should I buy this car?” calculator**.
+
+### Forecast rules
+
+- Licensed life ends **registration month + max age** (e.g. registered March 2021 → retires March 2031).
+- Future rent = remaining weeks × current driver’s weekly rent (or the car’s usual rent if vacant) × occupancy, adjusted by the rent-change slider.
+- Weekly running cost = your per-car estimate, else this car’s own cost history (8+ weeks), else the fleet average; grows yearly by the cost-growth slider.
+- Lifetime net = rent collected + future rent + resale value − all running costs − investment (purchase price + investment costs).
+
+---
+
+## Team & access
+
+- **Team & access** (`/team`, owners only) — add a person with name, email, phone and which dashboards they can open (**Bikes**, **Taxis**, or both). A login is created immediately with a generated (or owner-chosen) temporary password, shown once with copy / WhatsApp / email sharing.
+- Change a member’s dashboards, issue a new temporary password, or remove them — **takes effect immediately**, even mid-session.
+- A taxi-only member never sees bike pages, bike APIs, or bike notifications (and vice versa).
+- **My account** (`/account`) — see your access and change your password.
 
 ---
 

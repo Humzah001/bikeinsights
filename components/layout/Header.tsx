@@ -1,15 +1,19 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { LogOut, Menu } from "lucide-react";
 import { NotificationDropdown } from "./NotificationDropdown";
 import { ClientErrorBoundary } from "@/components/ClientErrorBoundary";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { useSidebar } from "./DashboardShell";
+import { moduleForPath, type AppModule } from "@/lib/modules";
 
-export function Header() {
+export function Header({ modules }: { modules: AppModule[] }) {
   const router = useRouter();
+  const pathname = usePathname();
+  /** Bike notifications only make sense inside the bikes dashboard. */
+  const showNotifications = modules.includes("bikes") && moduleForPath(pathname) !== "cars";
   const { setSidebarOpen } = useSidebar();
 
   async function handleLogout() {
@@ -19,7 +23,7 @@ export function Header() {
   }
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-background px-4">
+    <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-background px-4 print:hidden">
       <Button
         variant="ghost"
         size="icon"
@@ -31,9 +35,11 @@ export function Header() {
       </Button>
       <div className="flex-1 lg:flex-none" />
       <div className="flex items-center gap-2">
-        <ClientErrorBoundary>
-          <NotificationDropdown />
-        </ClientErrorBoundary>
+        {showNotifications ? (
+          <ClientErrorBoundary>
+            <NotificationDropdown />
+          </ClientErrorBoundary>
+        ) : null}
         <ThemeToggle />
         <Button variant="ghost" size="icon" onClick={handleLogout} aria-label="Log out">
           <LogOut className="h-4 w-4" />

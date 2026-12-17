@@ -1,0 +1,33 @@
+import { NextResponse } from "next/server";
+import { requireModuleApi } from "@/lib/api-session";
+import * as carDb from "@/lib/db-cars";
+import { carApiError, readJsonBody } from "@/lib/car-api";
+import { assignmentForPaymentDate } from "@/lib/car-calc";
+
+/** Record rent collected; links to the driver renting the car on that date. */
+export async function POST(request: Request) {
+  const auth = await requireModuleApi("cars");
+  if (!auth.ok) return auth.response;
+  const body = await readJsonBody(request);
+  if (!body) return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+  const parsed = carDb.parsePaymentInput(body);
+  if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
+
+  try {
+    const carId = String(parsed.car_id);
+    const car = await carDb.getCarById(auth.tenantId, carId);
+    if (!car) return NextResponse.json({ error: "Car not found" }, { status: 404 });
+    const assignments = await carDb.getAssignmentsForCar(auth.tenantId, carId);
+    const requested =
+      typeof body.assignment_id === "string" ? assignments.find((a) => a.id === body.assignment_id) : null;
+    const linked = requested ?? assignmentForPaymentDate(assignments, carId, String(parsed.paid_on));
+    const created = await carDb.createPayment(auth.tenantId, {
+      ...parsed,
+      assignment_id: linked?.id ?? null,
+      driver_name: linked?.driver_name ?? "",
+    });
+    return NextResponse.json(created);
+  } catch (e) {
+    return carApiError(e, "Could not record the payment");
+  }
+}

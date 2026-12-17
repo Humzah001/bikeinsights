@@ -8,6 +8,7 @@ import * as platformDb from "@/lib/db-platform";
 import { verifyPassword } from "@/lib/password";
 import { BUILDIT4ME_TENANT_ID } from "@/lib/buildit4me-tenant";
 import { getTenantLoginBlockReason } from "@/lib/tenant-access";
+import { ALL_MODULES, homeForModules } from "@/lib/modules";
 
 export async function POST(request: Request) {
   try {
@@ -62,7 +63,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "No workspace assigned. Contact support." }, { status: 403 });
     }
 
-    let picked = memberships.find((m) => m.tenant_id === BUILDIT4ME_TENANT_ID) ?? memberships[0];
+    // Prefer the primary workspace, then one the user owns (being added to someone else's team must not
+    // change where an owner lands), then anything else.
+    let picked =
+      memberships.find((m) => m.tenant_id === BUILDIT4ME_TENANT_ID) ??
+      memberships.find((m) => m.role === "owner") ??
+      memberships[0];
     if (user.is_platform_admin) {
       const def = memberships.find((m) => m.tenant_id === BUILDIT4ME_TENANT_ID);
       if (def) picked = def;
@@ -87,9 +93,11 @@ export async function POST(request: Request) {
       tenantId: picked.tenant_id,
       role: picked.role,
       isPlatformAdmin: user.is_platform_admin,
+      modules: picked.modules,
     });
 
-    return NextResponse.json({ ok: true, mode: "user" });
+    const modules = user.is_platform_admin || picked.role === "owner" ? ALL_MODULES : picked.modules;
+    return NextResponse.json({ ok: true, mode: "user", home: homeForModules(modules) });
   } catch (e) {
     console.error(e);
     return NextResponse.json({ error: "Server error" }, { status: 500 });

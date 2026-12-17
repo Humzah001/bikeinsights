@@ -4,6 +4,7 @@ import { getSupabase } from "@/lib/supabase/server";
 import { v4 as uuidv4 } from "uuid";
 import { BUILDIT4ME_TENANT_ID, DEFAULT_TRIAL_DAYS } from "@/lib/buildit4me-tenant";
 import { normalizeTenantCurrencySymbol } from "@/lib/tenant-currency";
+import { ALL_MODULES, normalizeModules, type AppModule } from "@/lib/modules";
 
 export type TenantBillingStatus = "trial" | "active" | "past_due" | "canceled";
 
@@ -47,6 +48,7 @@ export interface InvitationRow {
   created_at: string;
   invitee_name: string;
   invitee_phone: string;
+  modules: AppModule[];
 }
 
 export function hashInviteToken(rawToken: string): string {
@@ -116,8 +118,25 @@ export async function updateAppUser(
   if (error) throw error;
 }
 
-export async function addTenantMember(tenantId: string, userId: string, role: "owner" | "member"): Promise<void> {
-  const { error } = await getSupabase().from("tenant_members").insert({ tenant_id: tenantId, user_id: userId, role });
+export async function addTenantMember(
+  tenantId: string,
+  userId: string,
+  role: "owner" | "member",
+  modules?: AppModule[]
+): Promise<void> {
+  const payload: Record<string, unknown> = { tenant_id: tenantId, user_id: userId, role };
+  // Only send modules when restricted, so inserts still work before migration 020 is applied.
+  if (modules && modules.length > 0 && modules.length < ALL_MODULES.length) payload.modules = modules;
+  const { error } = await getSupabase().from("tenant_members").insert(payload);
+  if (error) throw error;
+}
+
+export async function setTenantMemberModules(tenantId: string, userId: string, modules: AppModule[]): Promise<void> {
+  const { error } = await getSupabase()
+    .from("tenant_members")
+    .update({ modules })
+    .eq("tenant_id", tenantId)
+    .eq("user_id", userId);
   if (error) throw error;
 }
 
@@ -126,32 +145,39 @@ export async function removeTenantMember(tenantId: string, userId: string): Prom
   if (error) throw error;
 }
 
-export async function getMembership(tenantId: string, userId: string): Promise<{ role: "owner" | "member" } | null> {
+export type MembershipRow = { tenant_id: string; role: "owner" | "member"; modules: AppModule[] };
+
+function rowToMembership(row: Record<string, unknown>): MembershipRow {
+  const role = row.role === "owner" ? "owner" : "member";
+  return {
+    tenant_id: String(row.tenant_id ?? ""),
+    role,
+    // Owners always see every module; `select("*")` keeps this working before migration 020.
+    modules: role === "owner" ? [...ALL_MODULES] : normalizeModules(row.modules),
+  };
+}
+
+export async function getMembership(tenantId: string, userId: string): Promise<MembershipRow | null> {
   const { data, error } = await getSupabase()
     .from("tenant_members")
-    .select("role")
+    .select("*")
     .eq("tenant_id", tenantId)
     .eq("user_id", userId)
     .maybeSingle();
   if (error) throw error;
   if (!data) return null;
-  return { role: (data as { role: string }).role as "owner" | "member" };
+  return rowToMembership(data as Record<string, unknown>);
 }
 
 /** All workspaces this user belongs to. */
-export async function listTenantMembershipsForUser(
-  userId: string
-): Promise<{ tenant_id: string; role: "owner" | "member" }[]> {
-  const { data, error } = await getSupabase().from("tenant_members").select("tenant_id, role").eq("user_id", userId);
+export async function listTenantMembershipsForUser(userId: string): Promise<MembershipRow[]> {
+  const { data, error } = await getSupabase().from("tenant_members").select("*").eq("user_id", userId);
   if (error) throw error;
-  return (data ?? []).map((row: { tenant_id: string; role: string }) => ({
-    tenant_id: row.tenant_id,
-    role: row.role as "owner" | "member",
-  }));
+  return (data ?? []).map((row) => rowToMembership(row as Record<string, unknown>));
 }
 
 /** Prefer default workspace when present (e.g. platform admin). */
-export async function getPrimaryTenantForUser(userId: string): Promise<{ tenant_id: string; role: "owner" | "member" } | null> {
+export async function getPrimaryTenantForUser(userId: string): Promise<MembershipRow | null> {
   const rows = await listTenantMembershipsForUser(userId);
   if (rows.length === 0) return null;
   const def = rows.find((r) => r.tenant_id === BUILDIT4ME_TENANT_ID);
@@ -350,9 +376,9 @@ export async function getInvitationById(id: string): Promise<InvitationRow | nul
 }
 
 export async function listMembersWithEmails(tenantId: string): Promise<
-  { user_id: string; email: string; display_name: string; phone: string; role: string }[]
+  { user_id: string; email: string; display_name: string; phone: string; role: string; modules: AppModule[] }[]
 > {
-  const { data: members, error: e1 } = await getSupabase().from("tenant_members").select("user_id, role").eq("tenant_id", tenantId);
+  const { data: members, error: e1 } = await getSupabase().from("tenant_members").select("*").eq("tenant_id", tenantId);
   if (e1) throw e1;
   const ids = (members ?? []).map((m: { user_id: string }) => m.user_id);
   if (ids.length === 0) return [];
@@ -361,11 +387,12 @@ export async function listMembersWithEmails(tenantId: string): Promise<
   const byId = new Map(
     (users ?? []).map((u: { id: string; email: string; display_name: string; phone: string }) => [u.id, u])
   );
-  return (members ?? []).map((m: { user_id: string; role: string }) => {
+  return (members ?? []).map((m: { user_id: string; role: string; modules?: unknown }) => {
     const u = byId.get(m.user_id);
     return {
       user_id: m.user_id,
       role: m.role,
+      modules: m.role === "owner" ? [...ALL_MODULES] : normalizeModules(m.modules),
       email: u?.email ?? "",
       display_name: u?.display_name ?? "",
       phone: u?.phone ?? "",
@@ -438,5 +465,6 @@ function rowToInvitation(r: Record<string, unknown>): InvitationRow {
     created_at: r.created_at ? new Date(r.created_at as string).toISOString() : new Date().toISOString(),
     invitee_name: String(r.invitee_name ?? ""),
     invitee_phone: String(r.invitee_phone ?? ""),
+    modules: normalizeModules(r.modules),
   };
 }

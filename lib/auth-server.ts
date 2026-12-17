@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
+import { ALL_MODULES, homeForModules, type AppModule } from "@/lib/modules";
 
 export interface TenantAuthContext {
   userId: string;
@@ -7,6 +8,7 @@ export interface TenantAuthContext {
   tenantId: string;
   role: "owner" | "member";
   isPlatformAdmin: boolean;
+  modules: AppModule[];
 }
 
 export async function getTenantAuthOrRedirect(): Promise<TenantAuthContext> {
@@ -14,13 +16,32 @@ export async function getTenantAuthOrRedirect(): Promise<TenantAuthContext> {
   if (!session.isLoggedIn || !session.tenantId || !session.userId) {
     redirect("/login");
   }
+  const isPlatformAdmin = session.isPlatformAdmin ?? false;
+  const role = session.role ?? "member";
   return {
     userId: session.userId,
     email: session.email,
     tenantId: session.tenantId,
-    role: session.role ?? "member",
-    isPlatformAdmin: session.isPlatformAdmin ?? false,
+    role,
+    isPlatformAdmin,
+    modules: isPlatformAdmin || role === "owner" ? [...ALL_MODULES] : (session.modules ?? [...ALL_MODULES]),
   };
+}
+
+export async function requireModuleOrRedirect(module: AppModule): Promise<TenantAuthContext> {
+  const ctx = await getTenantAuthOrRedirect();
+  if (!ctx.modules.includes(module)) {
+    redirect(homeForModules(ctx.modules));
+  }
+  return ctx;
+}
+
+export async function requireOwnerOrRedirect(): Promise<TenantAuthContext> {
+  const ctx = await getTenantAuthOrRedirect();
+  if (ctx.role !== "owner" && !ctx.isPlatformAdmin) {
+    redirect(homeForModules(ctx.modules));
+  }
+  return ctx;
 }
 
 export async function requirePlatformAdminOrRedirect(): Promise<TenantAuthContext> {
