@@ -19,6 +19,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -46,6 +47,7 @@ import {
   earliestRecordDate,
   inRange,
   monthlySeries,
+  pendingRentWeeks,
   periodTotals,
   predictProfit,
   projectFleet,
@@ -197,6 +199,10 @@ export default function CarsDashboardPage() {
     return c ? carDisplayName(c) : "Car";
   };
 
+  const pendingRent = pendingRentWeeks(data.assignments, data.payments, now);
+  const overdueWeeks = pendingRent.filter((w) => !w.isCurrent).length;
+  const pendingTotal = pendingRent.reduce((sum, w) => sum + w.left, 0);
+
   const state = FleetLoadState({ title: "Taxi dashboard", loading, error });
   if (state) return state;
 
@@ -250,6 +256,25 @@ export default function CarsDashboardPage() {
           </Button>
         </div>
       </div>
+
+      {/* Whole fleet on purpose: the filters below must never hide rent that is waiting. */}
+      {pendingRent.length > 0 ? (
+        <Alert
+          variant={overdueWeeks > 0 ? "destructive" : "default"}
+          className={overdueWeeks > 0 ? undefined : "border-amber-500/50 bg-amber-500/10"}
+        >
+          <AlertTriangle className="h-4 w-4" />
+          <AlertTitle>{overdueWeeks > 0 ? "Overdue rent" : "Pending rent"}</AlertTitle>
+          <AlertDescription>
+            <Link href="/cars/rentals" className="underline">
+              {pendingRent.length} week{pendingRent.length === 1 ? "" : "s"} of taxi rent pending
+              {overdueWeeks > 0 ? ` (${overdueWeeks} overdue)` : ""}
+            </Link>{" "}
+            · {money(pendingTotal, sym)} to collect
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      <WeeklyRent data={data} sym={sym} onChanged={reload} />
 
       <Card>
         <CardContent className="grid gap-3 pt-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -359,8 +384,6 @@ export default function CarsDashboardPage() {
           />
         </div>
       </section>
-
-      <WeeklyRent data={data} carIds={carIds} sym={sym} onChanged={reload} />
 
       {predictions.length > 0 ? (
         <Card>
