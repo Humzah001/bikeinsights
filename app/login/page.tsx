@@ -19,7 +19,7 @@ function LoginForm() {
   const [loading, setLoading] = useState(false);
   const router = useRouter();
   const searchParams = useSearchParams();
-  const from = searchParams.get("from") || "/dashboard";
+  const fromParam = searchParams.get("from");
   const timedOut = searchParams.get("reason") === "timeout";
   const workspaceBlocked = searchParams.get("reason") === "workspace_blocked";
   const workspaceBlockedDetail = searchParams.get("detail")?.trim() ?? "";
@@ -58,7 +58,8 @@ function LoginForm() {
         return;
       }
       toast.success("Signed in");
-      router.push(from);
+      const home = typeof data?.home === "string" && data.home.startsWith("/") ? data.home : "/dashboard";
+      router.push(fromParam && /^\/(?![\/\\])/.test(fromParam) ? fromParam : home);
       router.refresh();
     } catch {
       toast.error("Something went wrong");

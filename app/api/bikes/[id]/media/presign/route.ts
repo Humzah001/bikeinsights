@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireTenantApi } from "@/lib/api-session";
+import { requireModuleApi } from "@/lib/api-session";
 import * as db from "@/lib/db";
 import { assertFileSizeAllowed, mediaKindFromContentType } from "@/lib/bike-media-mime";
 import {
@@ -17,7 +17,7 @@ const bodySchema = z.object({
 });
 
 export async function POST(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const auth = await requireTenantApi();
+  const auth = await requireModuleApi("bikes");
   if (!auth.ok) return auth.response;
   const { id: bikeId } = await ctx.params;
 

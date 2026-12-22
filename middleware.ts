@@ -4,7 +4,14 @@ import type { NextRequest } from "next/server";
 import type { SessionData } from "@/lib/iron-session-config";
 import { ironSessionOptions } from "@/lib/iron-session-config";
 import { SESSION_IDLE_MS } from "@/lib/session-idle";
-import { fetchTenantAccessSnapshot } from "@/lib/tenant-access-db";
+import { fetchMemberAccess, fetchTenantAccessSnapshot } from "@/lib/tenant-access-db";
+import {
+  ALL_MODULES,
+  homeForModules,
+  isOwnerOnlyPath,
+  moduleForPath,
+  normalizeModules,
+} from "@/lib/modules";
 import { getTenantLoginBlockReason } from "@/lib/tenant-access";
 
 const AUTH_API = new Set([
@@ -167,6 +174,40 @@ export async function middleware(request: NextRequest) {
     } catch (e) {
       console.error("[middleware] tenant access check failed:", e);
     }
+  }
+
+  /** Membership + module access (bikes / taxis dashboards are granted per member). */
+  const isPlatformAdmin = session.isPlatformAdmin ?? false;
+  if (!isPlatformAdmin && session.tenantId && session.userId) {
+    const access = await fetchMemberAccess(session.tenantId, session.userId);
+    if (access === null) {
+      // Member was removed from this workspace by the owner.
+      session.destroy();
+      await session.save();
+      if (path.startsWith("/api")) {
+        return NextResponse.json({ error: "Your access to this workspace was removed." }, { status: 401 });
+      }
+      return NextResponse.redirect(loginUrl);
+    }
+    if (access) {
+      session.role = access.role;
+      session.modules = access.role === "owner" ? [...ALL_MODULES] : normalizeModules(access.modules);
+    }
+  }
+  const isOwner = isPlatformAdmin || session.role === "owner";
+  const allowedModules = isOwner ? ALL_MODULES : (session.modules ?? ALL_MODULES);
+  const pathModule = moduleForPath(path);
+  if (pathModule && !allowedModules.includes(pathModule)) {
+    if (path.startsWith("/api")) {
+      return NextResponse.json({ error: "You do not have access to this area." }, { status: 403 });
+    }
+    return NextResponse.redirect(new URL(homeForModules(allowedModules), request.url));
+  }
+  if (isOwnerOnlyPath(path) && !isOwner) {
+    if (path.startsWith("/api")) {
+      return NextResponse.json({ error: "Only the workspace owner can do this." }, { status: 403 });
+    }
+    return NextResponse.redirect(new URL(homeForModules(allowedModules), request.url));
   }
 
   if (path.startsWith("/platform-admin") && !(session.isPlatformAdmin ?? false)) {

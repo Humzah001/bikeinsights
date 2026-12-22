@@ -35,7 +35,7 @@ async function completeInvitationMembership(
 ) {
   const existingMember = await platformDb.getMembership(invite.tenant_id, user.id);
   if (!existingMember) {
-    await platformDb.addTenantMember(invite.tenant_id, user.id, invite.role);
+    await platformDb.addTenantMember(invite.tenant_id, user.id, invite.role, invite.modules);
   }
 
   await platformDb.markInvitationAccepted(invite.id);
@@ -45,12 +45,14 @@ async function establishInviteSession(
   invite: NonNullable<Awaited<ReturnType<typeof platformDb.getInvitationByTokenHash>>>,
   user: NonNullable<Awaited<ReturnType<typeof platformDb.getAppUserByEmail>>>
 ) {
+  const membership = await platformDb.getMembership(invite.tenant_id, user.id);
   await loginSessionTenantUser({
     userId: user.id,
     email: user.email,
     tenantId: invite.tenant_id,
-    role: invite.role,
+    role: membership?.role ?? invite.role,
     isPlatformAdmin: user.is_platform_admin,
+    modules: membership?.modules ?? invite.modules,
   });
 }
 

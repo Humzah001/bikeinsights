@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as db from "@/lib/db";
 import type { Repair } from "@/lib/types";
-import { requireTenantApi } from "@/lib/api-session";
+import { requireModuleApi } from "@/lib/api-session";
 
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireTenantApi();
+  const auth = await requireModuleApi("bikes");
   if (!auth.ok) return auth.response;
   const { id } = await params;
   const repair = await db.getRepairById(auth.tenantId, id);
@@ -19,7 +19,7 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireTenantApi();
+  const auth = await requireModuleApi("bikes");
   if (!auth.ok) return auth.response;
 
   const { id } = await params;
@@ -62,7 +62,7 @@ export async function DELETE(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireTenantApi();
+  const auth = await requireModuleApi("bikes");
   if (!auth.ok) return auth.response;
 
   const { id } = await params;

@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { requireTenantApi } from "@/lib/api-session";
+import { requireModuleApi } from "@/lib/api-session";
 import * as db from "@/lib/db";
 import { removeBikeMediaFromStorage } from "@/lib/supabase-bike-media";
 
 export async function DELETE(_request: Request, ctx: { params: Promise<{ id: string; mediaId: string }> }) {
-  const auth = await requireTenantApi();
+  const auth = await requireModuleApi("bikes");
   if (!auth.ok) return auth.response;
   const { id: bikeId, mediaId } = await ctx.params;
 

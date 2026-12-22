@@ -30,3 +30,28 @@ export async function fetchTenantAccessSnapshot(tenantId: string): Promise<Tenan
       paidRaw != null && paidRaw !== "" ? new Date(String(paidRaw)).toISOString() : null,
   };
 }
+
+/**
+ * Live membership lookup for middleware: lets the owner revoke a member or change their
+ * dashboards without waiting for the member's session cookie to expire.
+ * Returns `undefined` when the lookup failed (caller should fall back to the session).
+ */
+export async function fetchMemberAccess(
+  tenantId: string,
+  userId: string
+): Promise<{ role: "owner" | "member"; modules: unknown } | null | undefined> {
+  try {
+    const { data, error } = await getSupabase()
+      .from("tenant_members")
+      .select("*")
+      .eq("tenant_id", tenantId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) return undefined;
+    if (!data) return null;
+    const row = data as Record<string, unknown>;
+    return { role: row.role === "owner" ? "owner" : "member", modules: row.modules };
+  } catch {
+    return undefined;
+  }
+}

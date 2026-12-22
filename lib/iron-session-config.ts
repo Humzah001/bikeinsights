@@ -1,6 +1,9 @@
 import type { SessionOptions } from "iron-session";
+import type { AppModule } from "@/lib/modules";
 
 export interface SessionData {
+  /** Dashboards this user may open in the active workspace. Missing = legacy cookie = all. */
+  modules?: AppModule[];
   userId: string;
   /** Logged-in user's email (omitted for Buildit4me ADMIN_PASSWORD-only login). */
   email?: string;

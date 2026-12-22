@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireTenantApi } from "@/lib/api-session";
+import { requireModuleApi, requireTenantApi } from "@/lib/api-session";
 import * as platformDb from "@/lib/db-platform";
 import { normalizeTenantCurrencySymbol } from "@/lib/tenant-currency";
 
@@ -32,7 +32,7 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
-  const auth = await requireTenantApi();
+  const auth = await requireModuleApi("bikes");
   if (!auth.ok) return auth.response;
 
   try {

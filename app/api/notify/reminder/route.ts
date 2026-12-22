@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as db from "@/lib/db";
 import { sendReminderEmail } from "@/lib/email";
-import { requireTenantApi } from "@/lib/api-session";
+import { requireModuleApi } from "@/lib/api-session";
 
 export async function POST(request: NextRequest) {
-  const auth = await requireTenantApi();
+  const auth = await requireModuleApi("bikes");
   if (!auth.ok) return auth.response;
 
   try {

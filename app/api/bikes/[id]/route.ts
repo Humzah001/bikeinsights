@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as db from "@/lib/db";
 import type { Bike } from "@/lib/types";
-import { requireTenantApi } from "@/lib/api-session";
+import { requireModuleApi } from "@/lib/api-session";
 import { normalizeRentPackagesForSave, primaryWeeklyRateFromPackages } from "@/lib/rent-packages";
 
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireTenantApi();
+  const auth = await requireModuleApi("bikes");
   if (!auth.ok) return auth.response;
   const { id } = await params;
   const bike = await db.getBikeById(auth.tenantId, id);
@@ -20,7 +20,7 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireTenantApi();
+  const auth = await requireModuleApi("bikes");
   if (!auth.ok) return auth.response;
   const { id } = await params;
   const bike = await db.getBikeById(auth.tenantId, id);
@@ -55,7 +55,7 @@ export async function DELETE(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireTenantApi();
+  const auth = await requireModuleApi("bikes");
   if (!auth.ok) return auth.response;
   const { id } = await params;
   const bike = await db.getBikeById(auth.tenantId, id);

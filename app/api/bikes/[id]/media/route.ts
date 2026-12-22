@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { v4 as uuidv4 } from "uuid";
-import { requireTenantApi } from "@/lib/api-session";
+import { requireModuleApi } from "@/lib/api-session";
 import * as db from "@/lib/db";
 import { listBikeMediaGallery } from "@/lib/bike-media-urls";
 import { mediaKindFromContentType } from "@/lib/bike-media-mime";
@@ -13,7 +13,7 @@ const completeBody = z.object({
 });
 
 export async function GET(_request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const auth = await requireTenantApi();
+  const auth = await requireModuleApi("bikes");
   if (!auth.ok) return auth.response;
   const { id: bikeId } = await ctx.params;
 
@@ -25,7 +25,7 @@ export async function GET(_request: NextRequest, ctx: { params: Promise<{ id: st
 }
 
 export async function POST(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const auth = await requireTenantApi();
+  const auth = await requireModuleApi("bikes");
   if (!auth.ok) return auth.response;
   const { id: bikeId } = await ctx.params;
 

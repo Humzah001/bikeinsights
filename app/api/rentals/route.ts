@@ -4,17 +4,17 @@ import type { Rental, PaymentStatus, RentalStatus } from "@/lib/types";
 import { v4 as uuidv4 } from "uuid";
 import { calculateWeeks, calculateTotalAmount, formatRentWeekDueDate } from "@/lib/calculations";
 import { resolveCollectedOn } from "@/lib/resolve-collected-on";
-import { requireTenantApi } from "@/lib/api-session";
+import { requireModuleApi } from "@/lib/api-session";
 
 export async function GET() {
-  const auth = await requireTenantApi();
+  const auth = await requireModuleApi("bikes");
   if (!auth.ok) return auth.response;
   const data = await db.getRentals(auth.tenantId);
   return NextResponse.json(data);
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireTenantApi();
+  const auth = await requireModuleApi("bikes");
   if (!auth.ok) return auth.response;
 
   try {
