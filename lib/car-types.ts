@@ -28,6 +28,8 @@ export interface Car {
   default_weekly_rent: number;
   /** Manual weekly running-cost estimate; null = derive from history. */
   est_weekly_running_cost: number | null;
+  /** Taxi plate renewal fee, paid every year on plate_expiry. 0 = not set. */
+  yearly_plate_fee: number;
   plate_expiry: string | null;
   mot_expiry: string | null;
   insurance_expiry: string | null;
@@ -61,6 +63,8 @@ export interface CarPayment {
   driver_name: string;
   amount: number;
   paid_on: string;
+  /** First day of the rental week this is for; null = oldest unpaid week. */
+  due_on: string | null;
   method: CarPaymentMethod;
   notes: string;
   created_at: string;
@@ -136,7 +140,7 @@ export const CAR_COST_CATEGORIES: Record<CarCostType, { value: string; label: st
   ],
   maintenance: [
     { value: "service", label: "Service" },
-    { value: "mot", label: "MOT / inspection" },
+    { value: "mot", label: "NCT / inspection" },
     { value: "tyres", label: "Tyres" },
     { value: "brakes", label: "Brakes" },
     { value: "battery", label: "Battery" },
@@ -144,7 +148,7 @@ export const CAR_COST_CATEGORIES: Record<CarCostType, { value: string; label: st
   ],
   expense: [
     { value: "insurance", label: "Insurance" },
-    { value: "plate_renewal", label: "Plate renewal" },
+    { value: "plate_renewal", label: "Taxi plate (yearly)" },
     { value: "road_tax", label: "Road tax" },
     { value: "finance", label: "Finance / loan" },
     { value: "fuel", label: "Fuel / charging" },

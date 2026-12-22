@@ -14,7 +14,14 @@ import {
   startOfDay,
   startOfMonth,
 } from "date-fns";
-import type { Car, CarAssignment, CarCost, CarFleetData, CarPayment } from "@/lib/car-types";
+import {
+  carCostCategoryLabel,
+  type Car,
+  type CarAssignment,
+  type CarCost,
+  type CarFleetData,
+  type CarPayment,
+} from "@/lib/car-types";
 
 export interface ProjectionScenario {
   /** % of remaining weeks the car is expected to be rented out (gaps between drivers, off-road time). */
@@ -105,6 +112,15 @@ export function currentAssignment(assignments: CarAssignment[], carId: string, a
   );
 }
 
+export type RentalState = "active" | "ending" | "upcoming" | "ended";
+
+/** Where a rental is on `today` (YYYY-MM-DD). Ended from its last day on, matching `currentAssignment`. */
+export function rentalState(a: Pick<CarAssignment, "start_date" | "end_date">, today: string): RentalState {
+  if (a.end_date != null && a.end_date <= today) return "ended";
+  if (a.start_date > today) return "upcoming";
+  return a.end_date != null ? "ending" : "active";
+}
+
 /** Assignment a payment on `paidOn` belongs to (used when recording rent). */
 export function assignmentForPaymentDate(
   assignments: CarAssignment[],
@@ -163,12 +179,111 @@ export function driverLedger(a: CarAssignment, payments: CarPayment[], asOf: Dat
   };
 }
 
+export interface RentWeek {
+  assignment: CarAssignment;
+  /** 1-based week of the rental. */
+  week: number;
+  dueOn: string;
+  lastDay: string;
+  amount: number;
+  paid: number;
+  /** Still to be received for this week. */
+  left: number;
+  /** Date of the last payment counted towards this week. */
+  paidOn: string | null;
+  /** The week running on `asOf` (false = an earlier week). */
+  isCurrent: boolean;
+}
+
+/**
+ * Every rental week that has fallen due, oldest first. Payments marked for a week count there;
+ * the rest (and any excess) fill the oldest unpaid weeks. The weeks' `left` add up to what the driver owes.
+ */
+export function rentWeeks(a: CarAssignment, payments: CarPayment[], asOf: Date): RentWeek[] {
+  const start = toDate(a.start_date);
+  const count = weeksDue(a, asOf);
+  const ended = a.end_date != null && toDate(a.end_date) < startOfDay(asOf);
+  const cents = (n: number) => Math.round(n * 100);
+  const rent = cents(a.weekly_rent);
+  const weeks = Array.from({ length: count }, (_, i) => ({
+    dueOn: format(addDays(start, i * 7), "yyyy-MM-dd"),
+    paid: 0,
+    paidOn: null as string | null,
+  }));
+  const put = (w: (typeof weeks)[number], amount: number, date: string): number => {
+    const used = Math.min(amount, rent - w.paid);
+    if (used > 0) {
+      w.paid += used;
+      if (w.paidOn == null || date > w.paidOn) w.paidOn = date;
+    }
+    return amount - used;
+  };
+  const rest: { amount: number; date: string }[] = [];
+  const mine = payments.filter((p) => p.assignment_id === a.id).sort((x, y) => x.paid_on.localeCompare(y.paid_on));
+  for (const p of mine) {
+    const w = p.due_on ? weeks.find((x) => x.dueOn === p.due_on) : undefined;
+    const over = w ? put(w, cents(p.amount), p.paid_on) : cents(p.amount);
+    if (over > 0) rest.push({ amount: over, date: p.paid_on });
+  }
+  for (const r of rest) {
+    let amount = r.amount;
+    for (const w of weeks) {
+      if (amount <= 0) break;
+      amount = put(w, amount, r.date);
+    }
+  }
+  return weeks.map((w, i) => ({
+    assignment: a,
+    week: i + 1,
+    dueOn: w.dueOn,
+    lastDay: format(addDays(start, i * 7 + 6), "yyyy-MM-dd"),
+    amount: a.weekly_rent,
+    paid: w.paid / 100,
+    left: (rent - w.paid) / 100,
+    paidOn: w.paidOn,
+    isCurrent: !ended && i === count - 1,
+  }));
+}
+
+/** Weeks whose rent has not been fully received, across rentals. */
+export function pendingRentWeeks(assignments: CarAssignment[], payments: CarPayment[], asOf: Date): RentWeek[] {
+  return assignments.flatMap((a) => rentWeeks(a, payments, asOf)).filter((w) => w.left > 0);
+}
+
 // ---------------------------------------------------------------------------
 // Costs
 // ---------------------------------------------------------------------------
 
 export function isOperatingCost(c: CarCost): boolean {
   return c.type !== "investment";
+}
+
+function isPlateRenewal(c: CarCost): boolean {
+  return c.type === "expense" && c.category === "plate_renewal";
+}
+
+/**
+ * Dates the yearly plate fee falls due from `asOf` until the car must retire.
+ * Follows plate expiry; without one, a year after the last plate payment, or now.
+ * An overdue plate counts as due now, then on its next anniversaries.
+ */
+export function plateFeeDueDates(car: Car, costs: CarCost[], asOf: Date): Date[] {
+  if (!(car.yearly_plate_fee > 0) || car.status === "sold" || car.status === "retired") return [];
+  const today = startOfDay(asOf);
+  const end = carLicenceEndDate(car);
+  const lastPaid = costs
+    .filter(
+      (c) => c.car_id === car.id && (isPlateRenewal(c) || (c.type === "investment" && c.category === "licence_fee")),
+    )
+    .reduce<string | null>((m, c) => (m == null || c.date > m ? c.date : m), null);
+  const first = car.plate_expiry ? toDate(car.plate_expiry) : lastPaid ? addYears(toDate(lastPaid), 1) : today;
+  const out: Date[] = first < today && today < end ? [today] : [];
+  for (let i = 0; i < 60; i++) {
+    const d = addYears(first, i);
+    if (d >= end) break;
+    if (d >= today) out.push(d);
+  }
+  return out;
 }
 
 /** When the car started costing/earning money for us. */
@@ -188,6 +303,8 @@ function historicalWeeklyCost(car: Car, data: CarFleetData, asOf: Date): { value
   const weeks = Math.max(0, differenceInCalendarDays(asOf, start) / 7);
   const total = data.costs
     .filter((c) => c.car_id === car.id && isOperatingCost(c) && toDate(c.date) <= asOf)
+    // With a yearly fee set, plate renewals are forecast on their own dates, not in the weekly average.
+    .filter((c) => !(car.yearly_plate_fee > 0 && isPlateRenewal(c)))
     .reduce((s, c) => s + c.amount, 0);
   return { value: weeks > 0 ? total / weeks : 0, weeks };
 }
@@ -355,7 +472,10 @@ export interface CarProjection {
   // Future (to licence end)
   remainingWeeks: number;
   futureRevenue: number;
+  /** Running costs + plate fees. */
   futureCosts: number;
+  futurePlateFees: number;
+  plateFeesLeft: number;
   futureResidual: number;
   futureNet: number;
 
@@ -431,6 +551,11 @@ export function projectCar(
 
   let futureRevenue = 0;
   let futureCosts = 0;
+  let futurePlateFees = 0;
+  const plateDue = remainingWeeks > 0 ? plateFeeDueDates(car, data.costs, asOf) : [];
+  const plateWeeks = plateDue.map((d) =>
+    Math.min(remainingWeeks - 1, Math.floor(differenceInCalendarDays(d, asOf) / 7)),
+  );
   let cumulative = netToDate;
   let paybackDate: string | null = null;
   const paidBack = netToDate >= 0 && investment > 0;
@@ -440,7 +565,9 @@ export function projectCar(
     const d = addDays(asOf, w * 7);
     const infl = Math.pow(1 + scenario.costInflationPct / 100, w / 52);
     const rev = projectedWeeklyRent * occ;
-    const c = cost.value * infl;
+    const plate = plateWeeks.filter((x) => x === w).length * car.yearly_plate_fee * infl;
+    futurePlateFees += plate;
+    const c = cost.value * infl + plate;
     futureRevenue += rev;
     futureCosts += c;
     const b = bucket(d.getFullYear());
@@ -475,7 +602,7 @@ export function projectCar(
     rentSource,
     weeklyCost: cost.value,
     weeklyCostSource: cost.source,
-    weeklyNet: isGone ? 0 : projectedWeeklyRent * occ - cost.value,
+    weeklyNet: isGone ? 0 : projectedWeeklyRent * occ - cost.value - (car.yearly_plate_fee * 7) / 365.25,
     investment,
     revenueToDate,
     operatingCostsToDate,
@@ -484,6 +611,8 @@ export function projectCar(
     remainingWeeks,
     futureRevenue,
     futureCosts,
+    futurePlateFees,
+    plateFeesLeft: plateDue.length,
     futureResidual,
     futureNet,
     lifetimeRevenue: revenueToDate + futureRevenue,
@@ -536,6 +665,83 @@ export function projectFleet(data: CarFleetData, scenario: ProjectionScenario, a
   };
 }
 
+/** Yearly running cost stored as the car's weekly estimate (whole amounts survive the round trip). */
+export function weeklyFromYearly(yearly: number): number {
+  return Math.round((yearly / 52) * 100) / 100;
+}
+
+export function yearlyFromWeekly(weekly: number): number {
+  return Math.round(weekly * 52);
+}
+
+/** Simple prediction at today's prices: rent until the car must retire, less plate fees, less maintenance. */
+export function predictProfit(car: Car, data: CarFleetData, occupancyPct: number, asOf: Date, fleetAvg: number | null) {
+  const p = projectCar(car, data, { occupancyPct, rentChangePct: 0, costInflationPct: 0 }, asOf, fleetAvg);
+  return {
+    projection: p,
+    rent: p.futureRevenue,
+    plate: p.futurePlateFees,
+    maintenance: p.futureCosts - p.futurePlateFees,
+    net: p.futureRevenue - p.futureCosts,
+  };
+}
+
+export interface BreakdownLine {
+  label: string;
+  amount: number;
+  note?: string;
+}
+
+/** Itemises lifetime net profit; `net` always equals the sum of the projections' `lifetimeNet`. */
+export function profitBreakdown(projections: CarProjection[], cars: Car[], costs: CarCost[]) {
+  const ids = new Set(projections.map((p) => p.carId));
+  const mine = cars.filter((c) => ids.has(c.id));
+  const sum = (f: (p: CarProjection) => number) => projections.reduce((s, p) => s + f(p), 0);
+  const recorded = (keep: (c: CarCost) => boolean, prefix: (c: CarCost) => string): BreakdownLine[] => {
+    const m = new Map<string, number>();
+    for (const c of costs) {
+      if (c.car_id == null || !ids.has(c.car_id) || !keep(c)) continue;
+      const label = `${prefix(c)}${carCostCategoryLabel(c.type, c.category)}`;
+      m.set(label, (m.get(label) ?? 0) + c.amount);
+    }
+    return [...m].map(([label, amount]) => ({ label, amount })).sort((a, b) => b.amount - a.amount);
+  };
+  const prefix = (c: CarCost) => (c.type === "repair" ? "Repairs: " : c.type === "maintenance" ? "Maintenance: " : "");
+  const nonZero = (lines: BreakdownLine[]) => lines.filter((l) => Math.abs(l.amount) > 0.004);
+  const plates = sum((p) => p.plateFeesLeft);
+
+  const added = nonZero([
+    { label: "Rent collected", amount: sum((p) => p.revenueToDate), note: "so far" },
+    { label: "Rent still to earn", amount: sum((p) => p.futureRevenue), note: "forecast" },
+    {
+      label: "Sale / resale value",
+      amount: sum((p) => p.futureResidual) + mine.reduce((s, c) => s + (c.status === "sold" ? c.residual_value : 0), 0),
+    },
+  ]);
+  const investment = nonZero([
+    { label: "Purchase price", amount: mine.reduce((s, c) => s + c.purchase_price, 0) },
+    ...recorded(
+      (c) => c.type === "investment",
+      () => "",
+    ),
+  ]);
+  const costLines = nonZero([
+    ...recorded(isOperatingCost, prefix).map((l) => ({ ...l, note: "so far" })),
+    {
+      label: "Running costs still to come",
+      amount: sum((p) => p.futureCosts - p.futurePlateFees),
+      note: "forecast",
+    },
+    {
+      label: "Taxi plate fees still to come",
+      amount: sum((p) => p.futurePlateFees),
+      note: `forecast, ${plates} payment${plates === 1 ? "" : "s"}`,
+    },
+  ]);
+  const total = (l: BreakdownLine[]) => l.reduce((s, x) => s + x.amount, 0);
+  return { added, investment, costs: costLines, net: total(added) - total(investment) - total(costLines) };
+}
+
 // ---------------------------------------------------------------------------
 // Compliance
 // ---------------------------------------------------------------------------
@@ -544,7 +750,7 @@ export type ComplianceKind = "plate" | "mot" | "insurance" | "licence_end";
 
 export const COMPLIANCE_LABELS: Record<ComplianceKind, string> = {
   plate: "Taxi plate licence",
-  mot: "MOT",
+  mot: "NCT",
   insurance: "Insurance",
   licence_end: "Max age (car must retire)",
 };

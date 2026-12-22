@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { format, parseISO, subDays } from "date-fns";
+import { addYears, format, parseISO, subDays } from "date-fns";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -80,6 +80,10 @@ type PaymentDialogProps = {
   assignments: CarAssignment[];
   payments: CarPayment[];
   defaultCarId?: string;
+  /** Credit this exact rental (e.g. a past driver settling up) instead of whoever has the car now. */
+  assignmentId?: string;
+  /** With `assignmentId`: the rental week this rent is for. */
+  dueOn?: string;
   sym: string;
   onSaved: () => void;
 };
@@ -98,13 +102,16 @@ function RecordPaymentForm({
   assignments,
   payments,
   defaultCarId,
+  assignmentId,
+  dueOn,
   sym,
   onSaved,
 }: PaymentDialogProps) {
+  const fixed = assignmentId ? (assignments.find((a) => a.id === assignmentId) ?? null) : null;
   const [today] = useState(() => parseISO(todayIso()));
   const [carId, setCarId] = useState(defaultCarId ?? "");
   const [amount, setAmount] = useState(() => {
-    const d = defaultCarId ? currentAssignment(assignments, defaultCarId, parseISO(todayIso())) : null;
+    const d = fixed ?? (defaultCarId ? currentAssignment(assignments, defaultCarId, parseISO(todayIso())) : null);
     return d ? String(d.weekly_rent) : "";
   });
   const [paidOn, setPaidOn] = useState(todayIso());
@@ -112,7 +119,7 @@ function RecordPaymentForm({
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const driver = carId ? currentAssignment(assignments, carId, today) : null;
+  const driver = fixed ?? (carId ? currentAssignment(assignments, carId, today) : null);
   const ledger = driver ? driverLedger(driver, payments, today) : null;
 
   const carOptions = cars
@@ -128,6 +135,7 @@ function RecordPaymentForm({
     setSaving(true);
     const ok = await send("/api/cars/payments", "POST", {
       car_id: carId,
+      ...(fixed ? { assignment_id: fixed.id, ...(dueOn ? { due_on: dueOn } : {}) } : {}),
       amount: Number(amount),
       paid_on: paidOn,
       method,
@@ -135,7 +143,7 @@ function RecordPaymentForm({
     });
     setSaving(false);
     if (ok) {
-      toast.success("Payment recorded");
+      toast.success("Rent recorded");
       onOpenChange(false);
       onSaved();
     }
@@ -144,9 +152,11 @@ function RecordPaymentForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Record rent payment</DialogTitle>
+        <DialogTitle>{dueOn ? "Received a different amount" : "Record rent"}</DialogTitle>
         <DialogDescription>
-          Money received from a driver. It is linked to whoever was renting the car on that date.
+          {fixed
+            ? `Money received from ${fixed.driver_name}${dueOn ? ` for the week from ${format(parseISO(dueOn), "d MMM")}` : ""}.`
+            : "Money received from a driver. It is linked to whoever was renting the car on that date."}
         </DialogDescription>
       </DialogHeader>
       <form onSubmit={submit} className="space-y-3">
@@ -158,8 +168,15 @@ function RecordPaymentForm({
               const a = currentAssignment(assignments, v, today);
               if (a) setAmount(String(a.weekly_rent));
             }}
-            options={carOptions}
+            options={
+              fixed
+                ? cars
+                    .filter((c) => c.id === fixed.car_id)
+                    .map((c) => ({ value: c.id, label: `${carDisplayName(c)} — ${fixed.driver_name}` }))
+                : carOptions
+            }
             placeholder="Select car"
+            disabled={!!fixed}
           />
         </Field>
         {ledger ? (
@@ -224,7 +241,7 @@ function RecordPaymentForm({
         </Field>
         <DialogFooter>
           <Button type="submit" disabled={saving}>
-            {saving ? "Saving…" : "Record payment"}
+            {saving ? "Saving…" : "Mark received"}
           </Button>
         </DialogFooter>
       </form>
@@ -380,14 +397,122 @@ function CostForm({
 }
 
 // ---------------------------------------------------------------------------
+// Yearly taxi plate payment (adds the expense and moves the expiry on a year)
+// ---------------------------------------------------------------------------
+
+type PlateDialogProps = {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  cars: Car[];
+  defaultCarId?: string;
+  sym: string;
+  onSaved: () => void;
+};
+
+export function PlatePaymentDialog(props: PlateDialogProps) {
+  return (
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+      <DialogContent className="sm:max-w-md">{props.open ? <PlatePaymentForm {...props} /> : null}</DialogContent>
+    </Dialog>
+  );
+}
+
+function PlatePaymentForm({ onOpenChange, cars, defaultCarId, sym, onSaved }: PlateDialogProps) {
+  const nextExpiry = (c?: Car) => format(addYears(parseISO(c?.plate_expiry || todayIso()), 1), "yyyy-MM-dd");
+  const feeOf = (c?: Car) => (c?.yearly_plate_fee ? String(c.yearly_plate_fee) : "");
+  const initial = cars.find((c) => c.id === defaultCarId);
+  const [carId, setCarId] = useState(initial?.id ?? "");
+  const [amount, setAmount] = useState(feeOf(initial));
+  const [paidOn, setPaidOn] = useState(todayIso());
+  const [expiry, setExpiry] = useState(nextExpiry(initial));
+  const [saving, setSaving] = useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!carId) return toast.error("Select a taxi");
+    setSaving(true);
+    const paid = await send("/api/cars/costs", "POST", {
+      type: "expense",
+      category: "plate_renewal",
+      car_id: carId,
+      description: "Yearly taxi plate fee",
+      amount: Number(amount),
+      date: paidOn,
+    });
+    if (!paid) {
+      setSaving(false);
+      return;
+    }
+    const moved = await send(`/api/cars/${carId}`, "PATCH", { plate_expiry: expiry });
+    setSaving(false);
+    if (moved) toast.success("Plate payment recorded");
+    else toast.warning("Payment saved, but the expiry date was not. Update it from the taxi's Edit page.");
+    onOpenChange(false);
+    onSaved();
+  }
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Pay taxi plate</DialogTitle>
+        <DialogDescription>Adds the fee to this taxi&apos;s expenses and updates the plate expiry date.</DialogDescription>
+      </DialogHeader>
+      <form onSubmit={submit} className="space-y-3">
+        <Field label="Taxi *">
+          <SimpleSelect
+            value={carId}
+            onChange={(v) => {
+              const c = cars.find((x) => x.id === v);
+              setCarId(v);
+              setAmount(feeOf(c));
+              setExpiry(nextExpiry(c));
+            }}
+            options={cars
+              .filter((c) => c.status !== "sold" && c.status !== "retired")
+              .map((c) => ({ value: c.id, label: carDisplayName(c) }))}
+            placeholder="Select taxi"
+          />
+        </Field>
+        <Field label={`Amount (${sym}) *`} htmlFor="plate-amount">
+          <Input
+            id="plate-amount"
+            type="number"
+            step="0.01"
+            min="0.01"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            required
+          />
+        </Field>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Date paid *" htmlFor="plate-paid">
+            <Input id="plate-paid" type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} required />
+          </Field>
+          <Field label="New expiry date *" htmlFor="plate-expiry">
+            <Input id="plate-expiry" type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} required />
+          </Field>
+        </div>
+        <DialogFooter>
+          <Button type="submit" disabled={saving}>
+            {saving ? "Saving…" : "Record payment"}
+          </Button>
+        </DialogFooter>
+      </form>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Assign a (new) driver
 // ---------------------------------------------------------------------------
 
 type AssignDialogProps = {
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  car: Car;
-  current: CarAssignment | null;
+  /** Preselected car; null = choose one in the form. */
+  car: Car | null;
+  cars: Car[];
+  assignments: CarAssignment[];
   sym: string;
   onSaved: () => void;
 };
@@ -400,19 +525,44 @@ export function AssignDriverDialog(props: AssignDialogProps) {
   );
 }
 
-function AssignDriverForm({ onOpenChange, car, current, sym, onSaved }: AssignDialogProps) {
+function AssignDriverForm({ onOpenChange, car: initialCar, cars, assignments, sym, onSaved }: AssignDialogProps) {
+  const [today] = useState(() => parseISO(todayIso()));
+  const [carId, setCarId] = useState(initialCar?.id ?? "");
+  const car = cars.find((c) => c.id === carId) ?? initialCar;
+  function suggestedRent(c: Car | null): string {
+    if (!c) return "";
+    return String(currentAssignment(assignments, c.id, today)?.weekly_rent || c.default_weekly_rent || "");
+  }
+
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [licence, setLicence] = useState("");
   const [start, setStart] = useState(todayIso());
-  const [rent, setRent] = useState(String(current?.weekly_rent || car.default_weekly_rent || ""));
+  const [rent, setRent] = useState(() => suggestedRent(initialCar));
   const [deposit, setDeposit] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const carOptions = cars
+    .filter((c) => c.status !== "sold" && c.status !== "retired")
+    .map((c) => ({ c, a: currentAssignment(assignments, c.id, today) }))
+    .sort((x, y) => Number(!!x.a) - Number(!!y.a))
+    .map(({ c, a }) => ({
+      value: c.id,
+      label: `${carDisplayName(c)} — ${a ? `with ${a.driver_name}` : "vacant"}`,
+    }));
+
+  // The rental this one replaces: the API moves its last day to the day before the new start.
+  const current = car
+    ? (assignments.find(
+        (a) => a.car_id === car.id && a.start_date < start && (a.end_date == null || a.end_date >= start),
+      ) ?? null)
+    : null;
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (!car) return toast.error("Select a taxi");
     setSaving(true);
     const ok = await send(`/api/cars/${car.id}/drivers`, "POST", {
       action: "assign",
@@ -427,7 +577,7 @@ function AssignDriverForm({ onOpenChange, car, current, sym, onSaved }: AssignDi
     });
     setSaving(false);
     if (ok) {
-      toast.success(`${name} assigned to ${carDisplayName(car)}`);
+      toast.success(`${name}'s rental of ${carDisplayName(car)} created`);
       onOpenChange(false);
       onSaved();
     }
@@ -443,7 +593,7 @@ function AssignDriverForm({ onOpenChange, car, current, sym, onSaved }: AssignDi
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{current ? "Change driver" : "Assign driver"}</DialogTitle>
+        <DialogTitle>{car && current ? "Next driver" : "New taxi rental"}</DialogTitle>
         <DialogDescription>
           {current
             ? `${current.driver_name}'s rental will end on ${endNote || "the day before"}. Their balance is kept.`
@@ -451,6 +601,17 @@ function AssignDriverForm({ onOpenChange, car, current, sym, onSaved }: AssignDi
         </DialogDescription>
       </DialogHeader>
       <form onSubmit={submit} className="space-y-3">
+        <Field label="Taxi *">
+          <SimpleSelect
+            value={carId}
+            onChange={(v) => {
+              setCarId(v);
+              setRent(suggestedRent(cars.find((c) => c.id === v) ?? null));
+            }}
+            options={carOptions}
+            placeholder="Select taxi"
+          />
+        </Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Driver name *" htmlFor="drv-name">
             <Input id="drv-name" value={name} onChange={(e) => setName(e.target.value)} required />
@@ -498,7 +659,132 @@ function AssignDriverForm({ onOpenChange, car, current, sym, onSaved }: AssignDi
         </Field>
         <DialogFooter>
           <Button type="submit" disabled={saving}>
-            {saving ? "Saving…" : current ? "Change driver" : "Assign driver"}
+            {saving ? "Saving…" : "Start rental"}
+          </Button>
+        </DialogFooter>
+      </form>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Edit a rental
+// ---------------------------------------------------------------------------
+
+type EditRentalProps = {
+  assignment: CarAssignment | null;
+  car: Car | undefined;
+  onClose: () => void;
+  sym: string;
+  onSaved: () => void;
+};
+
+export function EditRentalDialog(props: EditRentalProps) {
+  return (
+    <Dialog
+      open={props.assignment != null}
+      onOpenChange={(v) => {
+        if (!v) props.onClose();
+      }}
+    >
+      <DialogContent className="sm:max-w-lg">
+        {props.assignment ? <EditRentalForm key={props.assignment.id} {...props} assignment={props.assignment} /> : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EditRentalForm({
+  assignment: a,
+  car,
+  onClose,
+  sym,
+  onSaved,
+}: EditRentalProps & { assignment: CarAssignment }) {
+  const [v, setV] = useState({
+    driver_name: a.driver_name,
+    driver_phone: a.driver_phone,
+    driver_email: a.driver_email,
+    licence_number: a.licence_number,
+    start_date: a.start_date,
+    end_date: a.end_date ?? "",
+    weekly_rent: String(a.weekly_rent),
+    deposit: a.deposit ? String(a.deposit) : "",
+    notes: a.notes,
+  });
+  const [depositReturned, setDepositReturned] = useState(a.deposit_returned);
+  const [saving, setSaving] = useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    const ok = await send(`/api/cars/${a.car_id}/drivers`, "POST", {
+      action: "edit",
+      assignment_id: a.id,
+      ...v,
+      end_date: v.end_date || null,
+      weekly_rent: Number(v.weekly_rent),
+      deposit: Number(v.deposit) || 0,
+      deposit_returned: depositReturned,
+    });
+    setSaving(false);
+    if (ok) {
+      toast.success("Rental updated");
+      onClose();
+      onSaved();
+    }
+  }
+
+  const input = (
+    key: keyof typeof v,
+    label: string,
+    props: React.ComponentProps<typeof Input> = {},
+    hint?: string,
+  ) => (
+    <Field label={label} htmlFor={`edit-${key}`} hint={hint}>
+      <Input
+        id={`edit-${key}`}
+        value={v[key]}
+        onChange={(e) => setV((prev) => ({ ...prev, [key]: e.target.value }))}
+        {...props}
+      />
+    </Field>
+  );
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Edit rental</DialogTitle>
+        <DialogDescription>
+          {car ? carDisplayName(car) : "Taxi"}. Changing the rent or start date recalculates the whole balance.
+        </DialogDescription>
+      </DialogHeader>
+      <form onSubmit={submit} className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          {input("driver_name", "Driver name *", { required: true })}
+          {input("driver_phone", "Phone", { type: "tel" })}
+          {input("driver_email", "Email", { type: "email" })}
+          {input("licence_number", "Driver / badge licence no.")}
+          {input("start_date", "Start date *", { type: "date", required: true })}
+          {input("end_date", "Last day", { type: "date", min: v.start_date }, "Leave blank while the rental is running.")}
+          {input("weekly_rent", `Weekly rent (${sym}) *`, { type: "number", step: "0.01", min: "0.01", required: true })}
+          {input("deposit", `Deposit (${sym})`, { type: "number", step: "0.01", min: "0" })}
+        </div>
+        {Number(v.deposit) > 0 ? (
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="size-4 accent-primary"
+              checked={depositReturned}
+              onChange={(e) => setDepositReturned(e.target.checked)}
+            />
+            Deposit returned
+          </label>
+        ) : null}
+        {input("notes", "Notes")}
+        <DialogFooter>
+          <Button type="submit" disabled={saving}>
+            {saving ? "Saving…" : "Save changes"}
           </Button>
         </DialogFooter>
       </form>
@@ -518,6 +804,8 @@ type EndDialogProps = {
   payments: CarPayment[];
   sym: string;
   onSaved: () => void;
+  /** Called after "Remove & add next driver" succeeds. */
+  onAddNext: () => void;
 };
 
 export function EndDriverDialog(props: EndDialogProps) {
@@ -529,7 +817,7 @@ export function EndDriverDialog(props: EndDialogProps) {
   );
 }
 
-function EndDriverForm({ onOpenChange, car, assignment, payments, sym, onSaved }: EndDialogProps) {
+function EndDriverForm({ onOpenChange, car, assignment, payments, sym, onSaved, onAddNext }: EndDialogProps) {
   const [end, setEnd] = useState(todayIso());
   const [depositReturned, setDepositReturned] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -543,6 +831,7 @@ function EndDriverForm({ onOpenChange, car, assignment, payments, sym, onSaved }
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!assignment) return;
+    const addNext = ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "next";
     setSaving(true);
     const ok = await send(`/api/cars/${car.id}/drivers`, "POST", {
       action: "end",
@@ -555,14 +844,15 @@ function EndDriverForm({ onOpenChange, car, assignment, payments, sym, onSaved }
       toast.success(`${assignment.driver_name}'s rental ended`);
       onOpenChange(false);
       onSaved();
+      if (addNext) onAddNext();
     }
   }
 
   return (
     <>
       <DialogHeader>
-        <DialogTitle>End {assignment.driver_name}&apos;s rental</DialogTitle>
-        <DialogDescription>{carDisplayName(car)} will show as vacant after this date.</DialogDescription>
+        <DialogTitle>Remove {assignment.driver_name}</DialogTitle>
+        <DialogDescription>{carDisplayName(car)} will be free after their last day. Their history and balance are kept.</DialogDescription>
       </DialogHeader>
       <form onSubmit={submit} className="space-y-3">
         <Field label="Last day *" htmlFor="end-date">
@@ -600,8 +890,11 @@ function EndDriverForm({ onOpenChange, car, assignment, payments, sym, onSaved }
           </label>
         ) : null}
         <DialogFooter>
-          <Button type="submit" variant="destructive" disabled={saving}>
-            {saving ? "Saving…" : "End rental"}
+          <Button type="submit" value="end" variant="destructive" disabled={saving}>
+            {saving ? "Saving…" : "Remove driver"}
+          </Button>
+          <Button type="submit" value="next" disabled={saving}>
+            Remove &amp; add next driver
           </Button>
         </DialogFooter>
       </form>

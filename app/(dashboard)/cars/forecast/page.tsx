@@ -22,6 +22,7 @@ import {
   moneyShort,
   useCarFleet,
 } from "@/components/cars/shared";
+import { ProfitBreakdown } from "@/components/cars/ProfitBreakdown";
 import { ScenarioControls } from "@/components/cars/ScenarioControls";
 import { carDisplayName, type Car } from "@/lib/car-types";
 import {
@@ -149,7 +150,7 @@ export default function CarForecastPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KPICard title="Rent still to earn" value={money(fleet.totals.futureRevenue, sym)} variant="positive" />
-        <KPICard title="Future running costs" value={money(fleet.totals.futureCosts, sym)} variant="negative" />
+        <KPICard title="Future costs" value={money(fleet.totals.futureCosts, sym)} variant="negative" />
         <KPICard
           title="Future net profit"
           value={money(fleet.totals.futureNet, sym)}
@@ -163,6 +164,8 @@ export default function CarForecastPage() {
           variant={fleet.totals.lifetimeNet >= 0 ? "positive" : "negative"}
         />
       </div>
+
+      <ProfitBreakdown projections={fleet.projections} cars={data.cars} costs={data.costs} sym={sym} />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
@@ -361,6 +364,7 @@ function BuyCalculator({
   const [rent, setRent] = useState("250");
   const [cost, setCost] = useState(fleetAvgCost != null ? String(Math.round(fleetAvgCost)) : "50");
   const [extras, setExtras] = useState("0");
+  const [plateFee, setPlateFee] = useState("0");
   const [resale, setResale] = useState("1500");
 
   const result = useMemo(() => {
@@ -385,6 +389,7 @@ function BuyCalculator({
       residual_value: Number(resale) || 0,
       default_weekly_rent: Number(rent) || 0,
       est_weekly_running_cost: Number(cost) || 0,
+      yearly_plate_fee: Number(plateFee) || 0,
       plate_expiry: null,
       mot_expiry: null,
       insurance_expiry: null,
@@ -394,7 +399,7 @@ function BuyCalculator({
       created_at: new Date().toISOString(),
     };
     return projectCar(car, { ...EMPTY_FLEET, cars: [car] }, scenario, new Date(), null);
-  }, [price, year, month, maxAge, rent, cost, extras, resale, scenario]);
+  }, [price, year, month, maxAge, rent, cost, extras, plateFee, resale, scenario]);
 
   const yearOptions = Array.from({ length: 15 }, (_, i) => String(now.getFullYear() - i)).map((v) => ({
     value: v,
@@ -442,6 +447,16 @@ function BuyCalculator({
             <Input id="bc-cost" type="number" min="0" value={cost} onChange={(e) => setCost(e.target.value)} />
           </div>
           <div className="space-y-1.5">
+            <Label htmlFor="bc-plate">Yearly plate fee ({sym})</Label>
+            <Input
+              id="bc-plate"
+              type="number"
+              min="0"
+              value={plateFee}
+              onChange={(e) => setPlateFee(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
             <Label htmlFor="bc-resale">Resale at end ({sym})</Label>
             <Input id="bc-resale" type="number" min="0" value={resale} onChange={(e) => setResale(e.target.value)} />
           </div>
@@ -472,7 +487,7 @@ function BuyCalculator({
               <span className="tabular-nums">{money(result.futureRevenue, sym)}</span>
             </div>
             <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Running costs</span>
+              <span className="text-muted-foreground">Running costs + plate fees</span>
               <span className="tabular-nums">−{money(result.futureCosts, sym)}</span>
             </div>
             <div className="flex justify-between text-sm">

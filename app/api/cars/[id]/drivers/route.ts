@@ -12,6 +12,8 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
  * Driver changes for one car.
  * - `{ action: "assign", driver_name, start_date, weekly_rent, … }` ends the current driver the day before and starts the new one.
  * - `{ action: "end", assignment_id, end_date }` car becomes vacant.
+ * - `{ action: "reopen", assignment_id }` clear the last day so the rental keeps running.
+ * - `{ action: "edit", assignment_id, driver_name, start_date, end_date, weekly_rent, … }` correct a rental's details.
  * - `{ action: "update", assignment_id, weekly_rent?, deposit_returned?, driver_phone?, notes? }`
  * - `{ action: "delete", assignment_id }` remove a mistaken entry (payments stay, unlinked).
  */
@@ -59,9 +61,59 @@ export async function POST(request: Request, { params }: Ctx) {
       if (end < target.start_date) {
         return NextResponse.json({ error: "End date cannot be before the start date" }, { status: 400 });
       }
+      const next = assignments.find((a) => a.id !== target.id && a.start_date > target.start_date && a.start_date <= end);
+      if (next) {
+        return NextResponse.json(
+          { error: `${next.driver_name} starts on ${next.start_date}. The last day must be before that.` },
+          { status: 400 },
+        );
+      }
       const patch: Parameters<typeof carDb.updateAssignment>[2] = { end_date: end };
       if (typeof body.deposit_returned === "boolean") patch.deposit_returned = body.deposit_returned;
       return NextResponse.json(await carDb.updateAssignment(auth.tenantId, target.id, patch));
+    }
+
+    if (action === "reopen") {
+      const next = assignments.find((a) => a.id !== target.id && a.start_date > target.start_date);
+      if (next) {
+        return NextResponse.json(
+          { error: `${next.driver_name} is booked from ${next.start_date}. Cancel that rental first.` },
+          { status: 400 },
+        );
+      }
+      return NextResponse.json(await carDb.updateAssignment(auth.tenantId, target.id, { end_date: null }));
+    }
+
+    if (action === "edit") {
+      const parsed = carDb.parseAssignmentInput(body);
+      if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
+      const start = String(parsed.start_date);
+      const end = typeof body.end_date === "string" && ISO.test(body.end_date) ? body.end_date : null;
+      if (end && end < start) {
+        return NextResponse.json({ error: "Last day cannot be before the start date" }, { status: 400 });
+      }
+      const clash = assignments.find(
+        (a) =>
+          a.id !== target.id && (end == null || a.start_date <= end) && (a.end_date == null || a.end_date >= start),
+      );
+      if (clash) {
+        return NextResponse.json(
+          {
+            error: `These dates overlap with ${clash.driver_name} (${clash.start_date} to ${clash.end_date ?? "now"}).`,
+          },
+          { status: 400 },
+        );
+      }
+      const updated = await carDb.updateAssignment(auth.tenantId, target.id, {
+        ...parsed,
+        end_date: end,
+        ...(typeof body.deposit_returned === "boolean" ? { deposit_returned: body.deposit_returned } : {}),
+      });
+      // Payments carry a copy of the driver's name for the payment list.
+      if (updated.driver_name !== target.driver_name) {
+        await carDb.renamePaymentsDriver(auth.tenantId, target.id, updated.driver_name);
+      }
+      return NextResponse.json(updated);
     }
 
     if (action === "update") {

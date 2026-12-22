@@ -111,6 +111,9 @@ export function SimpleSelect({
 // Data loading
 // ---------------------------------------------------------------------------
 
+/** Fired whenever taxi data was (re)loaded, so the sidebar can refresh its pending-rent badge. */
+export const FLEET_CHANGED_EVENT = "taxi-fleet-changed";
+
 export const EMPTY_FLEET: CarFleetData = { cars: [], assignments: [], payments: [], costs: [] };
 
 export function useCarFleet() {
@@ -133,6 +136,7 @@ export function useCarFleet() {
         payments: json.payments ?? [],
         costs: json.costs ?? [],
       });
+      window.dispatchEvent(new Event(FLEET_CHANGED_EVENT));
     } catch {
       setError("Could not load your taxis. Check your connection and try again.");
     } finally {
