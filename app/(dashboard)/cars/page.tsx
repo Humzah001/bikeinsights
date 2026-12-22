@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { KPICard } from "@/components/dashboard/KPICard";
 import { useTenantPreferences } from "@/components/tenant/TenantPreferencesProvider";
 import {
@@ -35,6 +36,7 @@ import {
   useCarFleet,
 } from "@/components/cars/shared";
 import { RecordPaymentDialog } from "@/components/cars/dialogs";
+import { WeeklyRent } from "@/components/cars/WeeklyRent";
 import { carCostCategoryLabel, carDisplayName, type CarFleetData } from "@/lib/car-types";
 import {
   COMPLIANCE_LABELS,
@@ -45,6 +47,7 @@ import {
   inRange,
   monthlySeries,
   periodTotals,
+  predictProfit,
   projectFleet,
 } from "@/lib/car-calc";
 
@@ -121,6 +124,10 @@ export default function CarsDashboardPage() {
   const fleet = useMemo(() => projectFleet(data, DEFAULT_SCENARIO, now, scopedCars), [data, now, scopedCars]);
 
   const inService = scopedCars.filter((c) => c.status === "active" || c.status === "off_road");
+  const predictions = inService.map((car) => ({
+    car,
+    r: predictProfit(car, data, DEFAULT_SCENARIO.occupancyPct, now, fleet.fleetAvgCost),
+  }));
   const byId = new Map(fleet.projections.map((p) => [p.carId, p]));
   const letCount = inService.filter((c) => byId.get(c.id)?.current).length;
   const offRoad = inService.filter((c) => c.status === "off_road").length;
@@ -330,12 +337,12 @@ export default function CarsDashboardPage() {
             variant={utilisation >= 90 ? "positive" : utilisation >= 70 ? "warning" : "negative"}
           />
           <KPICard
-            title="Weekly rent roll"
+            title="Expected weekly rent"
             value={money(weeklyRentRoll, sym)}
             subtitle={`≈ ${money(weeklyRentRoll * 52, sym)} a year`}
           />
           <KPICard
-            title="Arrears"
+            title="Rent owed to you"
             value={money(fleet.totals.arrears, sym)}
             subtitle={
               arrearsRows.length > 0
@@ -353,6 +360,69 @@ export default function CarsDashboardPage() {
         </div>
       </section>
 
+      <WeeklyRent data={data} carIds={carIds} sym={sym} onChanged={reload} />
+
+      {predictions.length > 0 ? (
+        <Card>
+          <CardHeader className="flex flex-row items-start justify-between gap-2">
+            <div>
+              <CardTitle>Predicted net profit</CardTitle>
+              <CardDescription>
+                Rent until each taxi must retire ({DEFAULT_SCENARIO.occupancyPct}% of weeks rented), minus yearly plate
+                and maintenance. Purchase price is not taken off here.
+              </CardDescription>
+            </div>
+            <Button size="sm" variant="outline" asChild>
+              <Link href="/cars/predict">Set prices</Link>
+            </Button>
+          </CardHeader>
+          <CardContent>
+            <div className="overflow-x-auto rounded-md border">
+              <Table className="min-w-[640px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Taxi</TableHead>
+                    <TableHead>Works until</TableHead>
+                    <TableHead className="text-right">Rent</TableHead>
+                    <TableHead className="text-right">Taxi plate</TableHead>
+                    <TableHead className="text-right">Maintenance</TableHead>
+                    <TableHead className="text-right">Net profit</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {predictions.map(({ car, r }) => (
+                    <TableRow key={car.id}>
+                      <TableCell>
+                        <Link href={`/cars/${car.id}`} className="font-medium text-primary hover:underline">
+                          {carDisplayName(car)}
+                        </Link>
+                      </TableCell>
+                      <TableCell>{format(r.projection.life.licenceEnd, "MMM yyyy")}</TableCell>
+                      <TableCell className="text-right tabular-nums">{money(r.rent, sym)}</TableCell>
+                      <TableCell className="text-right tabular-nums">−{money(r.plate, sym)}</TableCell>
+                      <TableCell className="text-right tabular-nums">−{money(r.maintenance, sym)}</TableCell>
+                      <TableCell className="text-right font-semibold">
+                        <SignedMoney value={r.net} sym={sym} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  {predictions.length > 1 ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="text-right font-medium">
+                        Total
+                      </TableCell>
+                      <TableCell className="text-right font-semibold">
+                        <SignedMoney value={predictions.reduce((s, x) => s + x.r.net, 0)} sym={sym} />
+                      </TableCell>
+                    </TableRow>
+                  ) : null}
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
+
       {alerts.length > 0 || arrearsRows.length > 0 || vacantCars.length > 0 ? (
         <Card className="border-amber-500/40">
           <CardHeader>
@@ -364,7 +434,7 @@ export default function CarsDashboardPage() {
             <div className="space-y-2">
               <p className="text-sm font-medium">Rent owed</p>
               {arrearsRows.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No arrears.</p>
+                <p className="text-sm text-muted-foreground">No rent owed.</p>
               ) : (
                 arrearsRows.map(({ a, l }) => (
                   <Link

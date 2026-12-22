@@ -31,6 +31,7 @@ function initialValues(car?: Car | null): Values {
     reg_year: String(car?.reg_year ?? now.getFullYear()),
     reg_month: String(car?.reg_month ?? now.getMonth() + 1),
     max_age_years: String(car?.max_age_years ?? 10),
+    yearly_plate_fee: car?.yearly_plate_fee ? String(car.yearly_plate_fee) : "",
     plate_expiry: car?.plate_expiry ?? "",
     mot_expiry: car?.mot_expiry ?? "",
     insurance_expiry: car?.insurance_expiry ?? "",
@@ -124,6 +125,8 @@ export function CarForm({ car }: { car?: Car | null }) {
       status: v.status,
       notes: v.notes,
     };
+    const plateFee = Number(v.yearly_plate_fee) || 0;
+    if (plateFee !== (car?.yearly_plate_fee ?? 0)) body.yearly_plate_fee = plateFee;
     if (!isEdit && v.driver_name.trim()) {
       body.driver = {
         driver_name: v.driver_name,
@@ -235,7 +238,7 @@ export function CarForm({ car }: { car?: Car | null }) {
               <Field label="Plate licence expiry" htmlFor="plate_exp">
                 <Input id="plate_exp" type="date" value={v.plate_expiry} onChange={set("plate_expiry")} />
               </Field>
-              <Field label="MOT expiry" htmlFor="mot_exp">
+              <Field label="NCT expiry" htmlFor="mot_exp">
                 <Input id="mot_exp" type="date" value={v.mot_expiry} onChange={set("mot_expiry")} />
               </Field>
               <Field label="Insurance expiry" htmlFor="ins_exp">
@@ -243,6 +246,20 @@ export function CarForm({ car }: { car?: Car | null }) {
               </Field>
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
+              <Field
+                label={`Yearly plate fee (${sym})`}
+                htmlFor="plate_fee"
+                hint="Paid every year on the plate expiry date."
+              >
+                <Input
+                  id="plate_fee"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={v.yearly_plate_fee}
+                  onChange={set("yearly_plate_fee")}
+                />
+              </Field>
               <Field label="Current mileage" htmlFor="mileage">
                 <Input id="mileage" type="number" min="0" value={v.mileage} onChange={set("mileage")} />
               </Field>
@@ -296,7 +313,7 @@ export function CarForm({ car }: { car?: Car | null }) {
               <Field
                 label={`Weekly running cost (${sym})`}
                 htmlFor="wcost"
-                hint="Leave blank to work it out from your costs."
+                hint="Leave blank to work it out from your costs. Don't include the plate fee."
               >
                 <Input
                   id="wcost"

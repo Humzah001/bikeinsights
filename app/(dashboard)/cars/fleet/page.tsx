@@ -92,7 +92,7 @@ export default function CarFleetPage() {
       "Status",
       "Driver",
       "Weekly rent",
-      "Arrears",
+      "Rent owed",
       "Investment",
       "Rent collected",
       "Running costs",
@@ -221,7 +221,7 @@ export default function CarFleetPage() {
                 { value: "retire", label: "Sort: retires soonest" },
                 { value: "profit", label: "Sort: most profit to date" },
                 { value: "roi", label: "Sort: best lifetime ROI" },
-                { value: "arrears", label: "Sort: most arrears" },
+                { value: "arrears", label: "Sort: most rent owed" },
               ]}
             />
           </div>
@@ -233,7 +233,7 @@ export default function CarFleetPage() {
                   <TableHead>Car</TableHead>
                   <TableHead>Driver</TableHead>
                   <TableHead className="text-right">Weekly rent</TableHead>
-                  <TableHead className="text-right">Arrears</TableHead>
+                  <TableHead className="text-right">Rent owed</TableHead>
                   <TableHead className="w-[170px]">Licensed until</TableHead>
                   <TableHead className="text-right">Net to date</TableHead>
                   <TableHead className="text-right">Lifetime forecast</TableHead>

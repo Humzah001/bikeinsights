@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { isCarTablesMissing } from "@/lib/db-cars";
 
-/** Consistent error response for car APIs (friendly hint when migration 020 is missing). */
+/** Consistent error response for car APIs (friendly hint when a taxi migration is missing). */
 export function carApiError(e: unknown, fallback: string, status = 500) {
   if (isCarTablesMissing(e)) {
     return NextResponse.json(
-      { error: "Taxi tables are not set up yet. Run migration 020 in your database, then try again." },
+      { error: "The taxi database is not up to date. Run migrations 020 to 022 in your database, then try again." },
       { status: 503 },
     );
   }

@@ -27,6 +27,7 @@ export default function CarDriversPage() {
   const [payCar, setPayCar] = useState("all");
   const [payOpen, setPayOpen] = useState(false);
   const [payCarId, setPayCarId] = useState<string | undefined>(undefined);
+  const [payAssignmentId, setPayAssignmentId] = useState<string | undefined>(undefined);
 
   const now = useMemo(() => new Date(), []);
   const carById = useMemo(() => new Map(data.cars.map((c) => [c.id, c])), [data.cars]);
@@ -120,6 +121,7 @@ export default function CarDriversPage() {
         <Button
           onClick={() => {
             setPayCarId(undefined);
+            setPayAssignmentId(undefined);
             setPayOpen(true);
           }}
           disabled={data.cars.length === 0}
@@ -130,7 +132,7 @@ export default function CarDriversPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KPICard
-          title="Total arrears"
+          title="Rent owed to you"
           value={money(totalArrears, sym)}
           subtitle={`${ledgers.filter((r) => r.l.balance > 0.009).length} driver(s) owing`}
           variant={totalArrears > 0 ? "warning" : "positive"}
@@ -138,7 +140,7 @@ export default function CarDriversPage() {
         <KPICard
           title="Collected this week"
           value={money(collectedWeek, sym)}
-          subtitle={`of ${money(expectedWeek, sym)} weekly rent roll`}
+          subtitle={`of ${money(expectedWeek, sym)} expected weekly rent`}
         />
         <KPICard
           title="Collected this month"
@@ -238,10 +240,11 @@ export default function CarDriversPage() {
                             variant="outline"
                             onClick={() => {
                               setPayCarId(a.car_id);
+                              setPayAssignmentId(a.id);
                               setPayOpen(true);
                             }}
                           >
-                            Pay
+                            Record rent
                           </Button>
                           {a.driver_phone && l.balance > 0.009 ? (
                             <Button size="icon-sm" variant="ghost" asChild>
@@ -262,7 +265,7 @@ export default function CarDriversPage() {
                   <TableRow>
                     <TableCell colSpan={8} className="py-8 text-center text-muted-foreground">
                       {data.assignments.length === 0
-                        ? "No drivers yet — assign one from a car's page."
+                        ? "No drivers yet — create a rental from the Rentals page."
                         : "No drivers match."}
                     </TableCell>
                   </TableRow>
@@ -352,6 +355,7 @@ export default function CarDriversPage() {
         assignments={data.assignments}
         payments={data.payments}
         defaultCarId={payCarId}
+        assignmentId={payAssignmentId}
         sym={sym}
         onSaved={reload}
       />

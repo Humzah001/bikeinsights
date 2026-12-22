@@ -12,7 +12,7 @@ import { KPICard } from "@/components/dashboard/KPICard";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useTenantPreferences } from "@/components/tenant/TenantPreferencesProvider";
 import { FleetLoadState, SimpleSelect, fmtDate, money, useCarFleet } from "@/components/cars/shared";
-import { CostDialog } from "@/components/cars/dialogs";
+import { CostDialog, PlatePaymentDialog } from "@/components/cars/dialogs";
 import {
   CAR_COST_TYPE_LABELS,
   carCostCategoryLabel,
@@ -41,6 +41,7 @@ export default function CarCostsPage() {
   const [month, setMonth] = useState("all");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
+  const [plateOpen, setPlateOpen] = useState(false);
   const [editing, setEditing] = useState<CarCost | null>(null);
 
   const now = useMemo(() => new Date(), []);
@@ -131,9 +132,12 @@ export default function CarCostsPage() {
           <h1 className="text-2xl font-bold">Costs & repairs</h1>
           <p className="text-sm text-muted-foreground">Investment, repairs, maintenance and running expenses.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={exportCsv} disabled={rows.length === 0}>
             <Download className="mr-1 h-4 w-4" /> CSV
+          </Button>
+          <Button variant="outline" onClick={() => setPlateOpen(true)} disabled={data.cars.length === 0}>
+            Pay taxi plate
           </Button>
           <Button
             onClick={() => {
@@ -284,6 +288,14 @@ export default function CarCostsPage() {
         cars={data.cars}
         initial={editing}
         defaultType={type === "all" ? "repair" : type}
+        defaultCarId={carFilter !== "all" && carFilter !== "fleet" ? carFilter : undefined}
+        sym={sym}
+        onSaved={reload}
+      />
+      <PlatePaymentDialog
+        open={plateOpen}
+        onOpenChange={setPlateOpen}
+        cars={data.cars}
         defaultCarId={carFilter !== "all" && carFilter !== "fleet" ? carFilter : undefined}
         sym={sym}
         onSaved={reload}

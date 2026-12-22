@@ -36,7 +36,16 @@ import {
   moneyShort,
   useCarFleet,
 } from "@/components/cars/shared";
-import { AssignDriverDialog, CostDialog, EndDriverDialog, RecordPaymentDialog } from "@/components/cars/dialogs";
+import {
+  AssignDriverDialog,
+  CostDialog,
+  EditRentalDialog,
+  EndDriverDialog,
+  PlatePaymentDialog,
+  RecordPaymentDialog,
+} from "@/components/cars/dialogs";
+import { WeeklyRent } from "@/components/cars/WeeklyRent";
+import { ProfitBreakdown } from "@/components/cars/ProfitBreakdown";
 import { ScenarioControls } from "@/components/cars/ScenarioControls";
 import {
   CAR_COST_TYPE_LABELS,
@@ -44,6 +53,7 @@ import {
   CAR_PAYMENT_METHOD_LABELS,
   carCostCategoryLabel,
   carDisplayName,
+  type CarAssignment,
   type CarCost,
   type CarCostType,
 } from "@/lib/car-types";
@@ -81,6 +91,8 @@ export default function CarReportPage({ params }: { params: Promise<{ id: string
   const [editCost, setEditCost] = useState<CarCost | null>(null);
   const [assignOpen, setAssignOpen] = useState(false);
   const [endOpen, setEndOpen] = useState(false);
+  const [editRental, setEditRental] = useState<CarAssignment | null>(null);
+  const [plateOpen, setPlateOpen] = useState(false);
 
   const asOf = useMemo(() => new Date(), []);
   const car = data.cars.find((c) => c.id === id) ?? null;
@@ -271,7 +283,7 @@ export default function CarReportPage({ params }: { params: Promise<{ id: string
           variant={p.netToDate >= 0 ? "positive" : "negative"}
         />
         <KPICard
-          title="Arrears"
+          title="Rent owed to you"
           value={money(p.arrears, sym)}
           subtitle={p.arrears > 0 ? "Owed by drivers" : "Nothing owed"}
           variant={p.arrears > 0 ? "warning" : "default"}
@@ -307,13 +319,20 @@ export default function CarReportPage({ params }: { params: Promise<{ id: string
             <dl className="grid grid-cols-2 gap-2 pt-2 text-sm">
               <dt className="text-muted-foreground">Plate expiry</dt>
               <dd className="text-right">{fmtDate(car.plate_expiry)}</dd>
-              <dt className="text-muted-foreground">MOT expiry</dt>
+              <dt className="text-muted-foreground">Yearly plate fee</dt>
+              <dd className="text-right">{car.yearly_plate_fee > 0 ? money(car.yearly_plate_fee, sym) : "Not set"}</dd>
+              <dt className="text-muted-foreground">NCT expiry</dt>
               <dd className="text-right">{fmtDate(car.mot_expiry)}</dd>
               <dt className="text-muted-foreground">Insurance expiry</dt>
               <dd className="text-right">{fmtDate(car.insurance_expiry)}</dd>
               <dt className="text-muted-foreground">Mileage</dt>
               <dd className="text-right">{car.mileage != null ? car.mileage.toLocaleString("en-GB") : "—"}</dd>
             </dl>
+            {car.status !== "sold" && car.status !== "retired" ? (
+              <Button size="sm" variant="outline" className="print:hidden" onClick={() => setPlateOpen(true)}>
+                Pay taxi plate
+              </Button>
+            ) : null}
           </CardContent>
         </Card>
 
@@ -327,11 +346,11 @@ export default function CarReportPage({ params }: { params: Promise<{ id: string
             </div>
             <div className="flex flex-wrap gap-2 print:hidden">
               <Button size="sm" variant="outline" onClick={() => setAssignOpen(true)}>
-                <UserPlus className="mr-1 h-3.5 w-3.5" /> {p.current ? "Change driver" : "Assign driver"}
+                <UserPlus className="mr-1 h-3.5 w-3.5" /> {p.current ? "Next driver" : "New rental"}
               </Button>
               {p.current ? (
                 <Button size="sm" variant="outline" onClick={() => setEndOpen(true)}>
-                  <UserMinus className="mr-1 h-3.5 w-3.5" /> End rental
+                  <UserMinus className="mr-1 h-3.5 w-3.5" /> Remove driver
                 </Button>
               ) : null}
             </div>
@@ -398,6 +417,7 @@ export default function CarReportPage({ params }: { params: Promise<{ id: string
                       <TableHead className="text-right">Rent/wk</TableHead>
                       <TableHead className="text-right">Paid</TableHead>
                       <TableHead className="text-right">Balance</TableHead>
+                      <TableHead className="w-[60px] print:hidden" />
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -418,6 +438,11 @@ export default function CarReportPage({ params }: { params: Promise<{ id: string
                               <span className="text-muted-foreground">—</span>
                             )}
                           </TableCell>
+                          <TableCell className="print:hidden">
+                            <Button size="sm" variant="outline" onClick={() => setEditRental(a)}>
+                              Edit
+                            </Button>
+                          </TableCell>
                         </TableRow>
                       );
                     })}
@@ -429,13 +454,16 @@ export default function CarReportPage({ params }: { params: Promise<{ id: string
         </Card>
       </div>
 
+      <WeeklyRent data={data} carIds={new Set([car.id])} sym={sym} onChanged={reload} showHistory />
+
       <Card>
         <CardHeader>
           <CardTitle>Lifetime forecast</CardTitle>
           <CardDescription>
             From today until {format(p.life.licenceEnd, "MMMM yyyy")}, at {money(p.projectedWeeklyRent, sym)}/week rent
             {p.rentSource === "default" ? " (usual rent — no driver now)" : ""} and {money(p.weeklyCost, sym)}/week
-            running costs (from {RUNNING_COST_SOURCE_LABELS[p.weeklyCostSource]}).
+            running costs (from {RUNNING_COST_SOURCE_LABELS[p.weeklyCostSource]})
+            {p.plateFeesLeft > 0 ? `, plus the ${money(car.yearly_plate_fee, sym)} plate fee every year` : ""}.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -450,7 +478,7 @@ export default function CarReportPage({ params }: { params: Promise<{ id: string
               </p>
             </div>
             <div className="rounded-lg border bg-muted/30 p-3">
-              <p className="text-xs text-muted-foreground">Future running costs</p>
+              <p className="text-xs text-muted-foreground">Future costs</p>
               <p className="text-lg font-semibold text-red-600 tabular-nums dark:text-red-400">
                 {money(p.futureCosts, sym)}
               </p>
@@ -474,6 +502,7 @@ export default function CarReportPage({ params }: { params: Promise<{ id: string
               <p className="text-xs text-muted-foreground">Earns ~{money(p.weeklyNet, sym)}/week after costs</p>
             </div>
           </div>
+          <ProfitBreakdown projections={[p]} cars={data.cars} costs={data.costs} sym={sym} />
           {yearlyChart.length > 0 ? (
             <div className="h-72">
               <ResponsiveContainer width="100%" height="100%">
@@ -679,7 +708,8 @@ export default function CarReportPage({ params }: { params: Promise<{ id: string
         open={assignOpen}
         onOpenChange={setAssignOpen}
         car={car}
-        current={p.current}
+        cars={data.cars}
+        assignments={data.assignments}
         sym={sym}
         onSaved={reload}
       />
@@ -689,6 +719,22 @@ export default function CarReportPage({ params }: { params: Promise<{ id: string
         car={car}
         assignment={p.current}
         payments={data.payments}
+        sym={sym}
+        onSaved={reload}
+        onAddNext={() => setAssignOpen(true)}
+      />
+      <EditRentalDialog
+        assignment={editRental}
+        car={car}
+        onClose={() => setEditRental(null)}
+        sym={sym}
+        onSaved={reload}
+      />
+      <PlatePaymentDialog
+        open={plateOpen}
+        onOpenChange={setPlateOpen}
+        cars={data.cars}
+        defaultCarId={car.id}
         sym={sym}
         onSaved={reload}
       />

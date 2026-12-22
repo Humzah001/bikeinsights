@@ -12,7 +12,7 @@ import type {
   CarStatus,
 } from "@/lib/car-types";
 
-/** PostgREST: table missing (migration 020 not applied yet). */
+/** PostgREST: table or column missing (a taxi migration, 020 to 022, not applied yet). */
 export function isCarTablesMissing(e: unknown): boolean {
   if (typeof e !== "object" || e === null) return false;
   const err = e as { code?: string; message?: string };
@@ -70,6 +70,7 @@ function rowToCar(r: Record<string, unknown>): Car {
     residual_value: num(r.residual_value),
     default_weekly_rent: num(r.default_weekly_rent),
     est_weekly_running_cost: numOrNull(r.est_weekly_running_cost),
+    yearly_plate_fee: num(r.yearly_plate_fee),
     plate_expiry: dateOrNull(r.plate_expiry),
     mot_expiry: dateOrNull(r.mot_expiry),
     insurance_expiry: dateOrNull(r.insurance_expiry),
@@ -106,6 +107,7 @@ function rowToPayment(r: Record<string, unknown>): CarPayment {
     driver_name: String(r.driver_name ?? ""),
     amount: num(r.amount),
     paid_on: String(r.paid_on ?? "").slice(0, 10),
+    due_on: dateOrNull(r.due_on),
     method: METHODS.includes(r.method as CarPaymentMethod) ? (r.method as CarPaymentMethod) : "other",
     notes: String(r.notes ?? ""),
     created_at: iso(r.created_at),
@@ -207,6 +209,8 @@ export function parseCarInput(body: Record<string, unknown>, partial = false): R
   }
   if (!partial || has("est_weekly_running_cost"))
     out.est_weekly_running_cost = moneyOrNull(body.est_weekly_running_cost);
+  // Only written when sent, so cars can still be saved before migration 021 is applied.
+  if (has("yearly_plate_fee")) out.yearly_plate_fee = money(body.yearly_plate_fee);
   if (!partial || has("mileage")) out.mileage = intOrNull(body.mileage);
 
   for (const k of ["purchase_date", "plate_expiry", "mot_expiry", "insurance_expiry"] as const) {
@@ -390,7 +394,7 @@ export async function createAssignment(
 export async function updateAssignment(
   tenantId: string,
   id: string,
-  fields: Partial<Pick<CarAssignment, "end_date" | "deposit_returned" | "weekly_rent" | "notes" | "driver_phone">>,
+  fields: Partial<Omit<CarAssignment, "id" | "car_id" | "created_at">>,
 ): Promise<CarAssignment> {
   const { data, error } = await getSupabase()
     .from("car_assignments")
@@ -419,6 +423,25 @@ export async function createPayment(tenantId: string, fields: Record<string, unk
     .single();
   if (error) throw error;
   return rowToPayment(data as Record<string, unknown>);
+}
+
+export async function getPaymentsForAssignment(tenantId: string, assignmentId: string): Promise<CarPayment[]> {
+  const { data, error } = await getSupabase()
+    .from("car_payments")
+    .select("*")
+    .eq("tenant_id", tenantId)
+    .eq("assignment_id", assignmentId);
+  if (error) throw error;
+  return (data ?? []).map((r) => rowToPayment(r as Record<string, unknown>));
+}
+
+export async function renamePaymentsDriver(tenantId: string, assignmentId: string, driverName: string): Promise<void> {
+  const { error } = await getSupabase()
+    .from("car_payments")
+    .update({ driver_name: driverName })
+    .eq("tenant_id", tenantId)
+    .eq("assignment_id", assignmentId);
+  if (error) throw error;
 }
 
 export async function deletePayment(tenantId: string, id: string): Promise<void> {

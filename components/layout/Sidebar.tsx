@@ -20,6 +20,7 @@ import {
   QrCode,
   Car,
   TrendingUp,
+  Calculator,
   UserCog,
   KeyRound,
   type LucideIcon,
@@ -28,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { useSidebar } from "./DashboardShell";
+import { FLEET_CHANGED_EVENT } from "@/components/cars/shared";
 import { MODULE_HOME, MODULE_LABELS, moduleForPath, type AppModule } from "@/lib/modules";
 
 type NavItem = { href: string; label: string; icon: LucideIcon; exact?: boolean };
@@ -49,8 +51,10 @@ const BIKE_NAV: NavItem[] = [
 const CAR_NAV: NavItem[] = [
   { href: "/cars", label: "Dashboard", icon: LayoutDashboard, exact: true },
   { href: "/cars/fleet", label: "Taxis", icon: Car },
+  { href: "/cars/rentals", label: "Rentals", icon: Calendar },
   { href: "/cars/drivers", label: "Drivers & rent", icon: Banknote },
   { href: "/cars/costs", label: "Costs & repairs", icon: Wrench },
+  { href: "/cars/predict", label: "Profit prediction", icon: Calculator },
   { href: "/cars/forecast", label: "Forecast", icon: TrendingUp },
 ];
 
@@ -70,6 +74,47 @@ function readLastModule(): AppModule | null {
   } catch {
     return null;
   }
+}
+
+/** Rental weeks still waiting for rent; refreshes when taxi data changes or the tab regains focus. */
+function usePendingRent(enabled: boolean): number {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    const load = async () => {
+      try {
+        const res = await fetch("/api/cars/rent-due", { cache: "no-store" });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (live) setCount(Number(json.count) || 0);
+      } catch {}
+    };
+    void load();
+    window.addEventListener(FLEET_CHANGED_EVENT, load);
+    window.addEventListener("focus", load);
+    return () => {
+      live = false;
+      window.removeEventListener(FLEET_CHANGED_EVENT, load);
+      window.removeEventListener("focus", load);
+    };
+  }, [enabled]);
+  return enabled ? count : 0;
+}
+
+function PendingBadge({ count, className }: { count: number; className?: string }) {
+  if (count <= 0) return null;
+  return (
+    <span
+      className={cn(
+        "rounded-full bg-red-600 px-1.5 text-[10px] leading-4 font-semibold text-white tabular-nums",
+        className,
+      )}
+      title={`${count} week${count === 1 ? "" : "s"} of taxi rent pending`}
+    >
+      {count > 99 ? "99+" : count}
+    </span>
+  );
 }
 
 function isActive(pathname: string, item: NavItem, all: NavItem[]): boolean {
@@ -110,6 +155,8 @@ export function Sidebar({
   const fallback: AppModule = modules.includes("bikes") ? "bikes" : "cars";
   let active: AppModule = pathModule ?? (lastModule && modules.includes(lastModule) ? lastModule : fallback);
   if (!modules.includes(active)) active = fallback;
+
+  const pendingRent = usePendingRent(modules.includes("cars"));
 
   const nav = active === "cars" ? CAR_NAV : BIKE_NAV;
   const shared: NavItem[] = [
@@ -185,6 +232,7 @@ export function Sidebar({
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
                   {!collapsed && <span>{MODULE_LABELS[m]}</span>}
+                  {m === "cars" && active !== "cars" ? <PendingBadge count={pendingRent} /> : null}
                 </Link>
               );
             })}
@@ -204,6 +252,7 @@ export function Sidebar({
             >
               <Icon className="h-4 w-4 shrink-0" />
               {!collapsed && <span>{item.label}</span>}
+              {item.href === "/cars/rentals" ? <PendingBadge count={pendingRent} className="ml-auto" /> : null}
             </Link>
           );
         })}
